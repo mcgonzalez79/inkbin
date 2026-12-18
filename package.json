@@ -1,0 +1,25 @@
+{
+  "name": "inkbin",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Inkbin: Snap it. Bin it. Sort it. A phone-first comic collection app.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "dependencies": {
+    "@fontsource/atkinson-hyperlegible": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@supabase/supabase-js": "^2.120.1"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.6",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}
