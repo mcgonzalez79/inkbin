@@ -1,7 +1,7 @@
 // The lookup itself: Metron first, then Comic Vine (when turned on).
 // Each source checks the cache before asking the service.
 
-import { normalizeUpc, toSearchQuery } from './query.ts';
+import { coverName, normalizeUpc, readAddOn, toSearchQuery } from './query.ts';
 import { CREDITS, ConfigError, DemoLimit, RateLimited } from './types.ts';
 import type { Candidate, IssueDetail, LookupRequest, LookupResponse, Provider, SavedIssue, Source } from './types.ts';
 
@@ -89,9 +89,26 @@ export async function lookup(req: LookupRequest, deps: LookupDeps): Promise<Look
 }
 
 async function matched(p: Provider, id: number, deps: LookupDeps, upc?: string): Promise<LookupResponse> {
-  const detail = await p.getIssue(id, upc);
+  const detail = withAddOn(await p.getIssue(id, upc), upc);
   const issue = await deps.save(detail);
   return { status: 'match', source: p.source, issue, credit: { ...CREDITS[p.source], url: detail.url ?? CREDITS[p.source].url } };
+}
+
+/**
+ * When the scanned barcode is not one the database lists, its add-on still says which
+ * cover and printing this copy is. The database's main cover art stands in for the variant's.
+ */
+export function withAddOn(detail: IssueDetail, upc?: string): IssueDetail {
+  const addOn = upc ? readAddOn(upc) : null;
+  if (!addOn || detail.upc === upc) return detail;
+  const out = { ...detail, upc: upc! };
+  const cover = coverName(addOn.cover);
+  if (cover && !detail.variant) {
+    out.variant = cover;
+    out.variantArtMissing = true;
+  }
+  if (addOn.printing > 1) out.printing = addOn.printing;
+  return out;
 }
 
 /** One result is a match and gets saved; several are choices for the owner to tap. */

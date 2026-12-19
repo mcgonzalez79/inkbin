@@ -3,18 +3,19 @@
 // Metron, then Comic Vine, return. Barcode scanning and Add by hand reuse this later.
 
 import { FunctionsHttpError } from '@supabase/supabase-js';
+import { addCopy, listBoxes } from './collection';
 import { h } from './dom';
 import { supabase } from './supabase';
 
-type Source = 'metron' | 'comicvine';
+export type Source = 'metron' | 'comicvine';
 
-interface Credit {
+export interface Credit {
   source: Source;
   name: string;
   url: string;
   license?: string;
 }
-interface Candidate {
+export interface Candidate {
   source: Source;
   id: number;
   series: string;
@@ -25,17 +26,23 @@ interface Candidate {
   coverDate: string | null;
   image: string | null;
 }
-interface SavedIssue {
+export interface SavedIssue {
+  id: number;
+  series_id: number;
   issue_number: string;
   cover_date: string | null;
   year: number | null;
   variant: string | null;
+  printing: number;
   upc: string | null;
   genres: string[];
   characters: string[];
   creators: { name: string; roles: string[] }[];
   cover_image_url: string | null;
+  cover_path: string | null;
+  variant_art_missing: boolean;
   series: {
+    id: number;
     title: string;
     run: string | null;
     publisher: string | null;
@@ -44,10 +51,11 @@ interface SavedIssue {
     total_issues: number | null;
   };
 }
-type LookupResponse =
+export type LookupResponse =
   | { status: 'match'; source: Source; issue: SavedIssue; credit: Credit }
   | { status: 'choices'; source: Source; choices: Candidate[]; total: number; credit: Credit; upc?: string }
-  | { status: 'none' | 'rate_limited' | 'demo_limit' | 'error'; message: string };
+  | { status: 'rate_limited'; retryAfter: number; message: string }
+  | { status: 'none' | 'demo_limit' | 'error'; message: string };
 
 export type LookupRequest =
   | { series: string; issue: string; run?: string; year?: string; publisher?: string }
@@ -126,8 +134,31 @@ function matchCard(r: Extract<LookupResponse, { status: 'match' }>) {
       h('h3', {}, title),
       h('dl', {}, ...rows.filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v!)])),
       creditLine(r.credit),
+      addButton(issue),
     ),
   );
+}
+
+/** Type and tap: adds the matched comic to the inbox bin. Tapping again adds another copy. */
+function addButton(issue: SavedIssue) {
+  const note = h('p', { class: 'muted', 'aria-live': 'polite' });
+  let copies = 0;
+  const button = h('button', { class: 'btn btn--primary', type: 'button' }, 'Add to my comics') as HTMLButtonElement;
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const inbox = (await listBoxes())[0];
+      await addCopy(issue, inbox?.id ?? null);
+      copies++;
+      note.textContent = `${copies === 1 ? 'Added' : `${copies} copies added`} to your ${inbox?.name ?? 'inbox bin'}.`;
+      button.textContent = 'Add another copy';
+    } catch (e) {
+      note.textContent = e instanceof Error ? e.message : 'Could not add it.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return h('div', { class: 'add-row' }, button, note);
 }
 
 export function lookupScreen(root: HTMLElement, back: () => void) {

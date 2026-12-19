@@ -184,6 +184,38 @@ Sign in to Inkbin and tap **Look up a comic**. Type `hulk 181`, or open
 details; several show their covers to tap. Each answer is saved to the shared
 catalog and cached, so the same lookup never goes to Metron twice.
 
+## 7. Turn on barcode scanning
+
+### Run the barcode migration
+
+In **SQL Editor**, paste the whole of
+[`supabase/migrations/20261220000000_barcode.sql`](../supabase/migrations/20261220000000_barcode.sql)
+and run it, **before** merging the barcode pull request. It lets the lookup copy
+cover art into the `covers` storage bucket, records when a variant's cover came
+from the barcode but its art didn't, and links each scan to the copy it saved.
+The updated `lookup` function deploys by itself when the pull request merges, and
+it expects these columns.
+
+### Try it
+
+Barcode scanning needs the camera, and phones only allow the camera over HTTPS.
+
+- **Live site:** after merging, open the GitHub Pages address on your phone.
+- **Codespace, before merging:** run `npm run dev`, open the **Ports**
+  tab, and open the forwarded address for port 5173 on your phone. Its
+  `https://…app.github.dev` address works with the camera. A private port asks you
+  to sign in to GitHub in the phone's browser; setting the port to **Public** skips that.
+
+Then tap **Add comics → Scan barcodes**, start scanning, and slide comics under the
+camera one at a time. A comic counts once both its barcode and the small 5-digit
+code to the right of it are read. **Barcode photo** reads every barcode in one photo
+of comics laid flat.
+
+Barcodes queue on the phone and are looked up in the background, so scanning
+never waits on the network. Matches go straight into your inbox bin. Barcodes
+with several possible matches, or none, are saved for review with their barcode
+(the review screen comes in a later milestone).
+
 ## Local development
 
 ```sh
@@ -192,4 +224,4 @@ cp .env.example .env.local   # then fill in the two values
 npm run dev
 ```
 
-`npm run icons` redraws the logo SVGs and PNG icons in `app/public/brand/`.
+`npm test` runs the app's unit tests (barcode parsing). `npm run icons` redraws the logo SVGs and PNG icons in `app/public/brand/`.

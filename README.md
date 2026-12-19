@@ -27,8 +27,8 @@ and a demo account.
 ## Build order
 
 1. **Foundation**: schema and RLS, two accounts, installable app shell with the Inkbin style
-2. **Database lookup**: Metron, then Comic Vine (switchable off), cached and rate-limited ← *you are here*
-3. Barcode scanning
+2. **Database lookup**: Metron, then Comic Vine (switchable off), cached and rate-limited
+3. **Barcode scanning**: continuous camera scan and barcode photos, read with a bundled zxing-cpp (WebAssembly) reader, queued on the phone and looked up in the background ← *you are here*
 4. Core screens
 5. Photo identification
 6. Review and batch flow
@@ -47,7 +47,7 @@ npm install
 npm run dev
 ```
 
-Edge function tests: `cd supabase/functions && deno test lookup/`
+App tests: `npm test`. Edge function tests: `cd supabase/functions && deno test lookup/`
 
 ## Credits
 
