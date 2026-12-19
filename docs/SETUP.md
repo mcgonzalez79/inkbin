@@ -65,6 +65,52 @@ Variables** and add:
 On your phone, open the address and use **Share → Add to Home Screen** (iPhone)
 or **Install app** (Android) to install Inkbin.
 
+## 5. Comic lookup keys (Metron and Comic Vine)
+
+The `lookup` edge function searches Metron first and falls back to Comic Vine.
+Both need credentials, and they live only as Supabase secrets: never in the
+code, the repo, `.env.local`, or the phone.
+
+### Metron (free account)
+
+1. Go to [metron.cloud](https://metron.cloud/) and choose **Sign up**. Confirm your
+   email if it asks.
+2. That's it: the Metron API signs in with your Metron **username** and
+   **password** (HTTP Basic auth). There's no separate key.
+3. Limits: 20 requests a minute and 5,000 a day per account.
+
+Tip: give Metron a password you don't use anywhere else, since it's stored as a
+secret the server reads.
+
+### Comic Vine (free API key)
+
+1. Go to [comicvine.gamespot.com/api](https://comicvine.gamespot.com/api/) and sign
+   in or create a free account.
+2. Back on that page, your **API key** is shown (a 40-character string). Copy it.
+3. Limits: about 200 requests per resource per hour. Use is non-commercial only,
+   and pages that show its data should credit Comic Vine.
+
+### Save them as Supabase secrets
+
+In the Supabase dashboard, open your project, then **Edge Functions → Secrets**
+(in the left sidebar), and add these three, exactly as written:
+
+| Secret name         | Value                          |
+| ------------------- | ------------------------------ |
+| `METRON_USERNAME`   | your Metron username           |
+| `METRON_PASSWORD`   | your Metron password           |
+| `COMICVINE_API_KEY` | your Comic Vine API key        |
+
+Press **Save**. Edge functions read them with `Deno.env.get('METRON_USERNAME')`
+and so on; the app and the phone never see them. To change one later, edit it on
+the same page; no redeploy is needed.
+
+With the Supabase CLI, the same thing is:
+
+```sh
+supabase secrets set METRON_USERNAME=... METRON_PASSWORD=... COMICVINE_API_KEY=...
+```
+
 ## Local development
 
 ```sh
