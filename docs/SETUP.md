@@ -75,8 +75,8 @@ code, the repo, `.env.local`, or the phone.
 
 1. Go to [metron.cloud](https://metron.cloud/) and choose **Sign up**. Confirm your
    email if it asks.
-2. That's it: the Metron API signs in with your Metron **username** (the name
-   on your profile, not your email) and **password** (HTTP Basic auth). There's
+2. That's it: the Metron API signs in with your Metron **username** (usually
+   the name on your profile; if you signed up with your email as the username, use that) and **password** (HTTP Basic auth). There's
    no separate key.
 3. Limits: 20 requests a minute and 5,000 a day per account.
 
@@ -98,7 +98,7 @@ In the Supabase dashboard, open your project, then **Edge Functions → Secrets*
 
 | Secret name         | Value                          |
 | ------------------- | ------------------------------ |
-| `METRON_USERNAME`   | your Metron username (not your email) |
+| `METRON_USERNAME`   | your Metron username (whatever you sign in to Metron with) |
 | `METRON_PASSWORD`   | your Metron password           |
 | `COMICVINE_API_KEY` | your Comic Vine API key        |
 
@@ -165,8 +165,10 @@ The easy way is to let GitHub deploy it whenever it changes:
    - **Secrets** tab: add `SUPABASE_ACCESS_TOKEN` with that token.
    - **Variables** tab: add `SUPABASE_PROJECT_REF` with your project ref, the
      `abcd1234` part of `https://abcd1234.supabase.co`.
-3. Open **Actions → Deploy edge functions → Run workflow**. After that it runs by
-   itself on every change to `supabase/functions/`.
+3. Merge the pull request that adds the lookup. The merge deploys the function
+   by itself, and so does every later change to `supabase/functions/`. To deploy
+   again by hand, open **Actions → Deploy edge functions → Run workflow** (GitHub
+   only shows that button once the workflow is on `main`).
 
 Or from your computer with the Supabase CLI:
 

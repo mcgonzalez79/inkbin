@@ -68,7 +68,12 @@ export async function runLookup(body: LookupRequest): Promise<LookupResponse> {
       const payload = await res.json().catch(() => null);
       return { status: 'error', message: payload?.message ?? `The lookup failed (HTTP ${res.status}).` };
     }
-    return { status: 'error', message: 'Could not reach the lookup. Check your connection.' };
+    // An undeployed function's 404 has no CORS headers, so the browser reports it as a failed fetch.
+    return {
+      status: 'error',
+      message:
+        'Could not reach the lookup. If your connection is fine, the lookup function may not be deployed yet (docs/SETUP.md, section 6).',
+    };
   } catch (e) {
     console.error('lookup failed', e);
     return { status: 'error', message: 'Could not reach the lookup. Check your connection.' };
