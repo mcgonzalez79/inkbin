@@ -75,8 +75,9 @@ code, the repo, `.env.local`, or the phone.
 
 1. Go to [metron.cloud](https://metron.cloud/) and choose **Sign up**. Confirm your
    email if it asks.
-2. That's it: the Metron API signs in with your Metron **username** and
-   **password** (HTTP Basic auth). There's no separate key.
+2. That's it: the Metron API signs in with your Metron **username** (the name
+   on your profile, not your email) and **password** (HTTP Basic auth). There's
+   no separate key.
 3. Limits: 20 requests a minute and 5,000 a day per account.
 
 Tip: give Metron a password you don't use anywhere else, since it's stored as a
@@ -100,6 +101,13 @@ In the Supabase dashboard, open your project, then **Edge Functions → Secrets*
 | `METRON_USERNAME`   | your Metron username           |
 | `METRON_PASSWORD`   | your Metron password           |
 | `COMICVINE_API_KEY` | your Comic Vine API key        |
+
+Two optional settings go on the same page. Leave them out to get the defaults:
+
+| Secret name          | Value                                                        | Default |
+| -------------------- | ------------------------------------------------------------ | ------- |
+| `COMICVINE_ENABLED`  | `false` turns off the Comic Vine fallback without deleting the key | `true`  |
+| `DEMO_DAILY_LOOKUPS` | how many new database lookups the demo account gets a day    | `25`    |
 
 Press **Save**. Edge functions read them with `Deno.env.get('METRON_USERNAME')`
 and so on; the app and the phone never see them. To change one later, edit it on
