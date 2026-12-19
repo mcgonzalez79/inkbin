@@ -47,7 +47,7 @@ npm install
 npm run dev
 ```
 
-Edge function tests: `deno test supabase/functions/lookup/`
+Edge function tests: `cd supabase/functions && deno test lookup/`
 
 ## Credits
 

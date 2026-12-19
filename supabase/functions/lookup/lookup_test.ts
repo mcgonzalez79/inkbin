@@ -1,4 +1,4 @@
-// Run with: deno test supabase/functions/lookup/
+// Run with: cd supabase/functions && deno test lookup/
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { comicVineProvider } from './comicvine.ts';
 import { comicVineEnabled, lookup } from './lookup.ts';

@@ -25,5 +25,8 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check supabase/functions/lookup/index.ts
-      - run: deno test supabase/functions/lookup/
+      # Run from supabase/functions so Deno uses its own deno.json, not the app's package.json.
+      - run: deno check lookup/index.ts
+        working-directory: supabase/functions
+      - run: deno test lookup/
+        working-directory: supabase/functions

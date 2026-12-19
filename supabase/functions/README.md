@@ -34,4 +34,4 @@ Order: cache, then Metron, then Comic Vine. Every outside request first takes a 
 `take_api_call` (18 a minute and 4,800 a day for Metron; 180 an hour per resource for
 Comic Vine), and a 429 from either service blocks that key until its `Retry-After`.
 
-Tests: `deno test supabase/functions/lookup/`
+Tests: `cd supabase/functions && deno test lookup/`
