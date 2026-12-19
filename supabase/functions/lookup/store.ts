@@ -63,7 +63,7 @@ export function makeFetcher({ db, source, beforeNetwork, fetchImpl = fetch, slee
     if (res.status === 401 || res.status === 403) {
       throw new ConfigError(
         source === 'metron'
-          ? 'Metron did not accept the username and password. Check METRON_USERNAME and METRON_PASSWORD.'
+          ? 'Metron did not accept the username and password. Check METRON_USERNAME (your Metron username, not your email) and METRON_PASSWORD.'
           : 'Comic Vine refused the request. Check COMICVINE_API_KEY.',
       );
     }

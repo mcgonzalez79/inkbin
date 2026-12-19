@@ -75,8 +75,9 @@ code, the repo, `.env.local`, or the phone.
 
 1. Go to [metron.cloud](https://metron.cloud/) and choose **Sign up**. Confirm your
    email if it asks.
-2. That's it: the Metron API signs in with your Metron **username** and
-   **password** (HTTP Basic auth). There's no separate key.
+2. That's it: the Metron API signs in with your Metron **username** (the name
+   on your profile, not your email) and **password** (HTTP Basic auth). There's
+   no separate key.
 3. Limits: 20 requests a minute and 5,000 a day per account.
 
 Tip: give Metron a password you don't use anywhere else, since it's stored as a
@@ -97,7 +98,7 @@ In the Supabase dashboard, open your project, then **Edge Functions → Secrets*
 
 | Secret name         | Value                          |
 | ------------------- | ------------------------------ |
-| `METRON_USERNAME`   | your Metron username           |
+| `METRON_USERNAME`   | your Metron username (not your email) |
 | `METRON_PASSWORD`   | your Metron password           |
 | `COMICVINE_API_KEY` | your Comic Vine API key        |
 
