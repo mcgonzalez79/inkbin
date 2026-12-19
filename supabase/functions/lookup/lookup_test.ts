@@ -1,0 +1,276 @@
+// Run with: deno test supabase/functions/lookup/
+import { assert, assertEquals } from 'jsr:@std/assert@1';
+import { comicVineProvider } from './comicvine.ts';
+import { comicVineEnabled, lookup } from './lookup.ts';
+import { metronProvider } from './metron.ts';
+import { normalizeIssue, normalizeUpc, parseShortSearch, titleMatches, toSearchQuery } from './query.ts';
+import { RateLimited } from './types.ts';
+import type { Fetcher, IssueDetail, SavedIssue } from './types.ts';
+
+// ---------------------------------------------------------------- query parsing
+
+Deno.test('short search splits series and issue', () => {
+  assertEquals(parseShortSearch('hulk 181'), { series: 'hulk', issue: '181', runYear: undefined });
+  assertEquals(parseShortSearch('Amazing Spider-Man #300'), { series: 'Amazing Spider-Man', issue: '300', runYear: undefined });
+  assertEquals(parseShortSearch('incredible hulk 181 1968'), { series: 'incredible hulk', issue: '181', runYear: 1968 });
+  assertEquals(parseShortSearch('Wolverine (2020) 1'), { series: 'Wolverine', issue: '1', runYear: 2020 });
+  assertEquals(parseShortSearch('hulk'), null);
+});
+
+Deno.test('a year-only title still parses the issue', () => {
+  assertEquals(parseShortSearch('1984 3')?.issue, '3');
+});
+
+Deno.test('issue numbers are cleaned', () => {
+  assertEquals(normalizeIssue('#007'), '7');
+  assertEquals(normalizeIssue('0'), '0');
+  assertEquals(normalizeIssue('½'), '1/2');
+  assertEquals(normalizeIssue('No. 1.MU'), '1.MU');
+});
+
+Deno.test('typed fields become a query', () => {
+  assertEquals(toSearchQuery({ series: ' Incredible  Hulk ', issue: '#181', run: '1968', publisher: 'Marvel' }), {
+    series: 'Incredible Hulk',
+    issue: '181',
+    runYear: 1968,
+    publisher: 'Marvel',
+  });
+  assertEquals(toSearchQuery({ series: 'X-Men', issue: '1', run: 'Vol. 2' }), { series: 'X-Men', issue: '1', runVolume: 2 });
+  assertEquals(typeof toSearchQuery({ series: 'X-Men' }), 'string');
+});
+
+Deno.test('barcodes keep 12 or 17 digits', () => {
+  assertEquals(normalizeUpc('7 59606 08954 7 00111'), '75960608954700111');
+  assertEquals(normalizeUpc('759606089547'), '759606089547');
+  assertEquals(normalizeUpc('12345'), null);
+});
+
+Deno.test('title matching ignores case, punctuation and "the"', () => {
+  assert(titleMatches('The Incredible Hulk', 'incredible hulk'));
+  assert(titleMatches('Amazing Spider-Man', 'amazing spider man'));
+  assert(!titleMatches('Hulk', 'incredible hulk'));
+});
+
+Deno.test('Comic Vine switch', () => {
+  assert(comicVineEnabled(undefined, 'key'));
+  assert(comicVineEnabled('true', 'key'));
+  assert(!comicVineEnabled('false', 'key'));
+  assert(!comicVineEnabled('OFF', 'key'));
+  assert(!comicVineEnabled(undefined, undefined));
+});
+
+// ---------------------------------------------------------------- adapters with canned answers
+
+/** A fetcher that answers from a table of path → body and records what was asked. */
+function fakeFetcher(routes: Record<string, unknown>) {
+  const asked: { url: URL; rateKey: string; cacheKey: string }[] = [];
+  const fetcher: Fetcher = (url, opts) => {
+    asked.push({ url, rateKey: opts.rateKey, cacheKey: opts.cacheKey });
+    const path = url.pathname.replace(/^\/api\//, '');
+    const body = routes[path];
+    if (body === undefined) throw new Error(`no route for ${path}`);
+    opts.validate?.(body);
+    return Promise.resolve(body);
+  };
+  return { fetcher, asked };
+}
+
+const metronHulk = {
+  id: 1001,
+  number: '181',
+  cover_date: '1974-11-01',
+  image: 'https://static.metron.cloud/hulk181.jpg',
+  upc: '',
+  cv_id: 7777,
+  publisher: { id: 1, name: 'Marvel' },
+  series: { id: 55, name: 'The Incredible Hulk', volume: 1, year_began: 1968, genres: [{ id: 1, name: 'Super-Hero' }] },
+  credits: [{ creator: 'Len Wein', role: [{ id: 1, name: 'Writer' }] }],
+  characters: [{ id: 9, name: 'Wolverine' }],
+  variants: [{ name: 'Mark Jewelers', upc: '75960600000100111', image: 'https://static.metron.cloud/mj.jpg' }],
+  resource_url: 'https://metron.cloud/issue/the-incredible-hulk-1968-181/',
+};
+const metronSeries = {
+  id: 55,
+  name: 'The Incredible Hulk',
+  volume: 1,
+  year_began: 1968,
+  year_end: 1999,
+  issue_count: 474,
+  status: 'Completed',
+  cv_id: 2406,
+  publisher: { id: 1, name: 'Marvel' },
+  genres: [{ id: 1, name: 'Super-Hero' }],
+};
+const listItem = (id: number, year: number) => ({
+  id,
+  number: '181',
+  cover_date: `${year}-01-01`,
+  image: null,
+  series: { id: id * 10, name: 'Hulk', volume: 1, year_began: year },
+});
+
+Deno.test('Metron: one result is fetched in full', async () => {
+  const { fetcher, asked } = fakeFetcher({
+    'issue/': { count: 1, results: [listItem(1001, 1968)] },
+    'issue/1001/': metronHulk,
+    'series/55/': metronSeries,
+  });
+  const metron = metronProvider(fetcher, 'u', 'p');
+  const found = await metron.search({ series: 'incredible hulk', issue: '181', runYear: 1968 });
+  assertEquals(found.total, 1);
+  assertEquals(asked[0].url.searchParams.get('series_name'), 'incredible hulk');
+  assertEquals(asked[0].url.searchParams.get('series_year_began'), '1968');
+  assertEquals(asked[0].rateKey, 'metron');
+
+  const detail = await metron.getIssue(1001);
+  assertEquals(detail.series.title, 'The Incredible Hulk');
+  assertEquals(detail.series.otherId, 2406);
+  assertEquals(detail.series.totalIssues, 474);
+  assertEquals(detail.series.ongoing, false);
+  assertEquals(detail.otherId, 7777);
+  assertEquals(detail.variant, null);
+  assertEquals(detail.creators, [{ name: 'Len Wein', roles: ['Writer'] }]);
+  assertEquals(detail.genres, ['Super-Hero']);
+  assertEquals(detail.year, 1974);
+});
+
+Deno.test('Metron: a variant barcode picks the variant cover', async () => {
+  const { fetcher } = fakeFetcher({ 'issue/1001/': metronHulk, 'series/55/': metronSeries });
+  const detail = await metronProvider(fetcher, 'u', 'p').getIssue(1001, '75960600000100111');
+  assertEquals(detail.variant, 'Mark Jewelers');
+  assertEquals(detail.image, 'https://static.metron.cloud/mj.jpg');
+  assertEquals(detail.upc, '75960600000100111');
+});
+
+Deno.test('Metron: a 17-digit barcode falls back to series UPC plus issue number', async () => {
+  let calls = 0;
+  const fetcher: Fetcher = (url) => {
+    calls++;
+    if (url.searchParams.get('upc')) return Promise.resolve({ count: 0, results: [] });
+    assertEquals(url.searchParams.get('upc_starts_with'), '759606089547');
+    assertEquals(url.searchParams.get('number'), '1');
+    return Promise.resolve({ count: 1, results: [listItem(5, 2020)] });
+  };
+  const found = await metronProvider(fetcher, 'u', 'p').searchUpc!('75960608954700111');
+  assertEquals(found.total, 1);
+  assertEquals(calls, 2);
+});
+
+const cvVolumes = {
+  status_code: 1,
+  error: 'OK',
+  number_of_total_results: 3,
+  results: [
+    { id: 2406, name: 'The Incredible Hulk', start_year: '1968', publisher: { name: 'Marvel' }, count_of_issues: 474 },
+    { id: 9000, name: 'Hulk', start_year: '2008', publisher: { name: 'Marvel' }, count_of_issues: 57 },
+    { id: 9001, name: 'The Incredible Hulk', start_year: '2000', publisher: { name: 'Marvel' }, count_of_issues: 112 },
+  ],
+};
+
+Deno.test('Comic Vine: finds runs by title, then the issue in them', async () => {
+  const { fetcher, asked } = fakeFetcher({
+    'search/': cvVolumes,
+    'issues/': {
+      status_code: 1,
+      error: 'OK',
+      results: [
+        { id: 2, issue_number: '181', cover_date: '2005-03-01', image: null, volume: { id: 9001, name: 'The Incredible Hulk' } },
+        { id: 1, issue_number: '181', cover_date: '1974-11-01', image: { medium_url: 'm.jpg' }, volume: { id: 2406, name: 'The Incredible Hulk' }, site_detail_url: 'https://comicvine.gamespot.com/x/4000-1/' },
+      ],
+    },
+  });
+  const cv = comicVineProvider(fetcher, 'SECRET');
+  const found = await cv.search({ series: 'incredible hulk', issue: '181' });
+  assertEquals(asked[1].url.searchParams.get('filter'), 'volume:2406|9001,issue_number:181');
+  assertEquals(found.candidates.map((c) => c.id), [1, 2]); // relevance order of runs
+  assertEquals(found.candidates[0].startYear, 1968);
+  assertEquals(asked[0].rateKey, 'comicvine:search');
+  // The API key is sent but never cached.
+  assertEquals(asked[0].url.searchParams.get('api_key'), 'SECRET');
+  assert(!asked[0].cacheKey.includes('SECRET'));
+});
+
+Deno.test('Comic Vine: the run year narrows the runs', async () => {
+  const { fetcher, asked } = fakeFetcher({ 'search/': cvVolumes, 'issues/': { status_code: 1, error: 'OK', results: [] } });
+  await comicVineProvider(fetcher, 'k').search({ series: 'incredible hulk', issue: '181', runYear: 1968 });
+  assertEquals(asked[1].url.searchParams.get('filter'), 'volume:2406,issue_number:181');
+});
+
+Deno.test('Comic Vine: status 107 is a rate limit', async () => {
+  const { fetcher } = fakeFetcher({ 'search/': { status_code: 107, error: 'Rate limit', results: [] } });
+  let caught: unknown;
+  try {
+    await comicVineProvider(fetcher, 'k').search({ series: 'hulk', issue: '1' });
+  } catch (e) {
+    caught = e;
+  }
+  assert(caught instanceof RateLimited);
+});
+
+// ---------------------------------------------------------------- the lookup flow
+
+const saved = (d: IssueDetail): Promise<SavedIssue> =>
+  Promise.resolve({ id: 1, issue_number: d.number, series: { title: d.series.title } } as unknown as SavedIssue);
+
+const provider = (source: 'metron' | 'comicvine', total: number) => ({
+  source,
+  calls: 0,
+  search() {
+    this.calls++;
+    return Promise.resolve({ candidates: Array.from({ length: total }, (_, i) => ({ ...listItemCandidate(source), id: i + 1 })), total });
+  },
+  getIssue(id: number) {
+    return Promise.resolve({ source, id, number: '181', series: { title: source } } as unknown as IssueDetail);
+  },
+});
+const listItemCandidate = (source: 'metron' | 'comicvine') => ({
+  source,
+  id: 0,
+  series: 'Hulk',
+  startYear: 1968,
+  volume: 1,
+  publisher: null,
+  number: '181',
+  coverDate: null,
+  image: null,
+  url: null,
+});
+
+Deno.test('lookup: Metron first; Comic Vine only when Metron has nothing', async () => {
+  const metron = provider('metron', 1);
+  const comicvine = provider('comicvine', 1);
+  const r = await lookup({ q: 'hulk 181' }, { metron, comicvine, save: saved });
+  assertEquals(r.status, 'match');
+  assertEquals(comicvine.calls, 0);
+
+  const empty = provider('metron', 0);
+  const r2 = await lookup({ q: 'hulk 181' }, { metron: empty, comicvine, save: saved });
+  assertEquals(r2.status === 'match' && r2.source, 'comicvine');
+  assertEquals(r2.status === 'match' && r2.credit.name, 'Comic Vine');
+});
+
+Deno.test('lookup: with Comic Vine off, nothing goes to it', async () => {
+  const r = await lookup({ q: 'hulk 181' }, { metron: provider('metron', 0), comicvine: null, save: saved });
+  assertEquals(r.status, 'none');
+  assertEquals(r.status === 'none' && r.searched, ['metron']);
+  const pick = await lookup({ pick: { source: 'comicvine', id: 1 } }, { metron: provider('metron', 0), comicvine: null, save: saved });
+  assertEquals(pick.status, 'error');
+});
+
+Deno.test('lookup: several results are choices', async () => {
+  const r = await lookup({ series: 'hulk', issue: '181' }, { metron: provider('metron', 3), comicvine: null, save: saved });
+  assertEquals(r.status, 'choices');
+  assertEquals(r.status === 'choices' && r.choices.length, 3);
+});
+
+Deno.test('lookup: a rate limit tells the app when to retry', async () => {
+  const metron = { ...provider('metron', 1), search: () => Promise.reject(new RateLimited('metron', 42)) };
+  const r = await lookup({ q: 'hulk 181' }, { metron, comicvine: provider('comicvine', 1), save: saved });
+  assertEquals(r.status, 'rate_limited');
+  assertEquals(r.status === 'rate_limited' && r.retryAfter, 42);
+});
+
+Deno.test('lookup: nothing set up', async () => {
+  const r = await lookup({ q: 'hulk 181' }, { metron: null, comicvine: null, save: saved });
+  assertEquals(r.status, 'error');
+});

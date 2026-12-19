@@ -1,0 +1,66 @@
+import type { LookupRequest, SearchQuery } from './types.ts';
+
+const clean = (s: string | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+
+/** "#181" → "181"; "½" → "1/2". Keeps letters, dots and slashes ("1.MU", "0", "1/2"). */
+export function normalizeIssue(raw: string | undefined): string {
+  return clean(raw)
+    .replace(/^(no\.?|#)\s*/i, '')
+    .replace(/½/g, '1/2')
+    .replace(/^0+(?=\d)/, '');
+}
+
+/** Splits a short search like "hulk 181" or "Amazing Spider-Man #300 1963" into parts. */
+export function parseShortSearch(q: string): SearchQuery | null {
+  const words = clean(q).split(' ').filter(Boolean);
+  if (words.length < 2) return null;
+  let runYear: number | undefined;
+  // A trailing four-digit year after the issue number is the run's start year: "hulk 181 1968".
+  const last = words[words.length - 1];
+  if (words.length >= 3 && /^(19|20)\d\d$/.test(last) && /^#?[\d½][\w./½]*$/.test(words[words.length - 2])) {
+    runYear = Number(words.pop());
+  }
+  // A year in parentheses works too: "Wolverine (2020) 1".
+  const paren = words.findIndex((w) => /^\((19|20)\d\d\)$/.test(w));
+  if (paren >= 0) runYear = Number(words.splice(paren, 1)[0].slice(1, 5));
+  const issueWord = words[words.length - 1];
+  if (!/^#?[\d½][\w./½]*$/.test(issueWord) || words.length < 2) return null;
+  words.pop();
+  return { series: words.join(' '), issue: normalizeIssue(issueWord), runYear };
+}
+
+/** Builds a search from typed fields, or explains what is missing. */
+export function toSearchQuery(req: LookupRequest): SearchQuery | string {
+  if (clean(req.q) && !clean(req.series)) {
+    return parseShortSearch(req.q!) ?? 'Type a series and an issue number, like "hulk 181".';
+  }
+  const series = clean(req.series);
+  const issue = normalizeIssue(req.issue);
+  if (!series || !issue) return 'Enter a series and an issue number.';
+  const query: SearchQuery = { series, issue };
+  const run = clean(req.run).replace(/^(vol\.?|v)\s*/i, '');
+  if (/^\d{4}$/.test(run)) query.runYear = Number(run);
+  else if (/^\d{1,2}$/.test(run)) query.runVolume = Number(run);
+  const year = clean(req.year);
+  if (/^\d{4}$/.test(year)) query.year = Number(year);
+  const publisher = clean(req.publisher);
+  if (publisher) query.publisher = publisher;
+  return query;
+}
+
+/** Barcode digits only. A comic barcode is 12 digits, plus a 5-digit add-on when read. */
+export function normalizeUpc(raw: string | undefined): string | null {
+  const digits = (raw ?? '').replace(/\D/g, '');
+  return digits.length === 12 || digits.length === 17 ? digits : null;
+}
+
+/** Every word of the search appears in the title (ignoring case, punctuation and "the"). */
+export function titleMatches(title: string, series: string): boolean {
+  const norm = (s: string) =>
+    s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const t = ` ${norm(title)} `;
+  return norm(series)
+    .split(' ')
+    .filter((w) => w && w !== 'the')
+    .every((w) => t.includes(` ${w} `) || t.includes(` ${w}`));
+}

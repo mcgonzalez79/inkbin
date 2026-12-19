@@ -1,0 +1,7 @@
+# Supabase CLI settings. Only what Inkbin changes from the defaults is here.
+project_id = "inkbin"
+
+[functions.lookup]
+# The function checks the signed-in user itself (it works with both the legacy
+# anon key and the newer publishable keys), so the gateway's JWT check is off.
+verify_jwt = false
