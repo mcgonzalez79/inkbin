@@ -239,6 +239,25 @@ such a series fails until it runs.
 - **Add comics → Add by hand**: type a series and an issue number, and the rest is
   filled in from Metron or Comic Vine. Fields you typed are never replaced.
 
+## 9. Settings, backups and restore
+
+No migration needed. Tap **Settings** in the header:
+
+- **Colors**: Match my device, Light or Dark. Saved to your account.
+- **Download a backup (JSON)**: every comic, box and collecting goal, with each
+  comic's database ids and details, so it can be restored even if a database issue
+  goes away. Your own cover photos stay in Supabase storage and aren't in the file.
+- **Export a spreadsheet (CSV)**: one row per comic. Cells that start with
+  `= + - @` get a leading apostrophe so a spreadsheet won't run them as formulas.
+- **Restore from a backup**: adds back any comic from the file that isn't in your
+  collection now (matched by comic and the time it was added). It never changes or
+  deletes anything, so running it twice is safe.
+- **Sign out** moved here from the header.
+
+Barcode lookups now pause the whole queue when Metron or Comic Vine says "slow
+down", back off together after network errors, and show a countdown and a
+**Retry** button on the home screen.
+
 ## Local development
 
 ```sh
@@ -247,4 +266,4 @@ cp .env.example .env.local   # then fill in the two values
 npm run dev
 ```
 
-`npm test` runs the app's unit tests (barcode parsing, and the collection model behind the core screens: missing issues, grouping, search). `npm run icons` redraws the logo SVGs and PNG icons in `app/public/brand/`.
+`npm test` runs the app's unit tests (barcode parsing; the collection model behind the core screens: missing issues, grouping, search; and backups, restore and CSV export). `npm run icons` redraws the logo SVGs and PNG icons in `app/public/brand/`.

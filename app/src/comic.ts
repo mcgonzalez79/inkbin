@@ -265,10 +265,11 @@ export function editComic(c: Comic | null, ctx: ComicContext) {
     showLinked(credit.name, credit);
   };
 
-  const lookup = async (body: LookupRequest) => {
+  const lookup = async (body: LookupRequest & { retried?: boolean }) => {
     lookupButton.disabled = true;
     lookupArea.replaceChildren(h('p', { class: 'muted' }, 'Looking it up\u2026'));
-    const r = await runLookup(body);
+    const { retried: _retried, ...request } = body;
+    const r = await runLookup(request as LookupRequest);
     lookupButton.disabled = false;
     switch (r.status) {
       case 'match':
@@ -293,6 +294,18 @@ export function editComic(c: Comic | null, ctx: ComicContext) {
             ),
           ),
         );
+        break;
+      case 'rate_limited':
+        // Wait it out and try once more, as long as the sheet is still open.
+        if (r.retryAfter <= 90 && !body.retried) {
+          lookupArea.replaceChildren(h('p', { class: 'muted' }, `${r.message.replace(/ Try(ing)? again.*$/, '')} Trying again in ${r.retryAfter} s\u2026`));
+          lookupButton.disabled = true;
+          setTimeout(() => {
+            if (dialog.open) void lookup({ ...body, retried: true });
+          }, r.retryAfter * 1000);
+        } else {
+          lookupArea.replaceChildren(h('p', { class: 'error' }, `${r.message} You can still save it as typed.`));
+        }
         break;
       case 'none':
         lookupArea.replaceChildren(
