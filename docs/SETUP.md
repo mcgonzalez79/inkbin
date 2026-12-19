@@ -22,6 +22,16 @@ In **Authentication → Users → Add user → Create new user**, tick
 | Owner   | your own email                                             | a strong password only you know     |
 | Demo    | an alias you control, such as `you+inkbin-demo@gmail.com` | a password you're happy to share    |
 
+Watch out for password managers: they can fill in their own generated
+password on this form, so the account ends up with a password you didn't
+type. If sign-in says the password doesn't match, set it in **SQL Editor**:
+
+```sql
+update auth.users
+set encrypted_password = crypt('the-password-you-want', gen_salt('bf'))
+where email = 'you@example.com';
+```
+
 Each new account automatically gets a settings row and an **Inbox** bin.
 Then mark the demo account as a demo, in **SQL Editor**:
 
