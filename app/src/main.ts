@@ -6,7 +6,7 @@ import './styles.css';
 
 import type { Session } from '@supabase/supabase-js';
 import { asset, h } from './dom';
-import { supabase } from './supabase';
+import { configProblem, supabase, supabaseUrl } from './supabase';
 
 const root = document.getElementById('app')!;
 
@@ -35,10 +35,38 @@ function notConfigured() {
         'div',
         { class: 'card' },
         h('p', { class: 'error' }, 'Supabase is not set up yet.'),
-        h('p', {}, 'Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, as described in docs/SETUP.md, then rebuild.'),
+        h('p', {}, configProblem ?? ''),
       ),
     ),
   );
+}
+
+/** Signs in and returns a message to show, or null on success. */
+async function trySignIn(email: string, password: string): Promise<string | null> {
+  try {
+    const { error } = await supabase!.auth.signInWithPassword({ email, password });
+    if (!error) return null;
+    console.error('Sign-in failed', error);
+    switch (error.code) {
+      case 'invalid_credentials':
+        return 'That email and password did not match an account.';
+      case 'email_not_confirmed':
+        return 'This account has not been confirmed yet. Confirm it in the Supabase dashboard.';
+      case 'email_provider_disabled':
+        return 'Email sign-in is turned off in Supabase (Authentication, Sign In / Providers, Email).';
+      default:
+        if (error.status === 401 || /api key/i.test(error.message)) {
+          return `Supabase rejected the app's key. Check VITE_SUPABASE_ANON_KEY. (${error.message})`;
+        }
+        if (error.status === 0 || error.name === 'AuthRetryableFetchError') {
+          return `Could not reach Supabase at ${supabaseUrl}. Check VITE_SUPABASE_URL and your connection.`;
+        }
+        return `Sign-in failed: ${error.message}${error.code ? ` (${error.code})` : ''}`;
+    }
+  } catch (thrown) {
+    console.error('Sign-in failed', thrown);
+    return `Could not reach Supabase at ${supabaseUrl}. Check VITE_SUPABASE_URL and your connection.`;
+  }
 }
 
 function signIn(message?: string) {
@@ -56,10 +84,10 @@ function signIn(message?: string) {
         event.preventDefault();
         submit.disabled = true;
         error.hidden = true;
-        const { error: err } = await supabase!.auth.signInWithPassword({ email: email.value.trim(), password: password.value });
+        const message = await trySignIn(email.value.trim(), password.value);
         submit.disabled = false;
-        if (err) {
-          error.textContent = 'That email and password did not match an account.';
+        if (message) {
+          error.textContent = message;
           error.hidden = false;
         }
       },
