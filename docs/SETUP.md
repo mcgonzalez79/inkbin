@@ -174,7 +174,7 @@ Or from your computer with the Supabase CLI:
 
 ```sh
 supabase login
-supabase functions deploy lookup --project-ref abcd1234 --no-verify-jwt
+supabase functions deploy lookup --remote=abcd1234 --no-verify-jwt
 ```
 
 ### Try it

@@ -35,5 +35,5 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         with:
           version: latest
-      - run: supabase functions deploy lookup --project-ref "$PROJECT_REF" --no-verify-jwt
+      - run: supabase functions deploy lookup --remote="$PROJECT_REF" --no-verify-jwt
         if: steps.check.outputs.skip != 'true'
