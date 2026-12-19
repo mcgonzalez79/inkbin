@@ -21,8 +21,8 @@ export default defineConfig({
         display: 'standalone',
         start_url: base,
         scope: base,
-        background_color: '#E8EBE5',
-        theme_color: '#E8EBE5',
+        background_color: '#EFE6D2',
+        theme_color: '#EFE6D2',
         icons: [
           { src: 'brand/inkbin-icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'brand/inkbin-icon-512.png', sizes: '512x512', type: 'image/png' },
