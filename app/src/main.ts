@@ -9,10 +9,11 @@ import type { Session } from '@supabase/supabase-js';
 import { asset, h } from './dom';
 import { lookupScreen } from './lookup';
 import { photoScanScreen } from './photoscan';
-import { onQueueChange, pendingCount, startQueue, stopQueue } from './queue';
+import { onQueueChange, pendingCount, queueItems, queuePause, retryAll, startQueue, stopQueue } from './queue';
 import { scanScreen } from './scan';
 import { collectionScreen } from './home';
 import { money, plural } from './model';
+import { applyTheme, settingsPage, type Theme } from './settings';
 import { configProblem, supabase, supabaseUrl } from './supabase';
 
 const root = document.getElementById('app')!;
@@ -156,31 +157,79 @@ async function home(session: Session) {
     .eq('user_id', session.user.id)
     .maybeSingle();
 
-  if (settings?.theme === 'light' || settings?.theme === 'dark') {
-    document.documentElement.dataset.theme = settings.theme;
-  } else {
-    delete document.documentElement.dataset.theme;
-  }
+  let theme = (settings?.theme ?? 'device') as Theme;
+  applyTheme(theme);
 
   // Barcodes still being looked up in the background. Reload the box as they land.
-  const queueLine = h('p', { class: 'muted queue-line', 'aria-live': 'polite' });
+  const queueLine = h('div', { class: 'muted queue-line', 'aria-live': 'polite' });
   let wasPending = pendingCount();
+  let ticker: ReturnType<typeof setInterval> | null = null;
   const showQueue = () => {
     const n = pendingCount();
-    queueLine.textContent = n ? `${plural(n, 'barcode')} still to look up. They finish in the background.` : '';
+    const failed = queueItems().filter((i) => i.state === 'failed');
+    const pause = queuePause();
+    const parts: Array<Node | string> = [];
+    if (n > failed.length) {
+      parts.push(
+        pause
+          ? `${plural(n - failed.length, 'barcode')} waiting. ${pause.reason} Carrying on in ${Math.max(1, Math.ceil((pause.until - Date.now()) / 1000))} s.`
+          : `${plural(n - failed.length, 'barcode')} still to look up. They finish in the background.`,
+      );
+    }
+    if (failed.length) {
+      parts.push(
+        h(
+          'span',
+          { class: 'queue-failed' },
+          `${plural(failed.length, 'barcode')} couldn\u2019t be looked up${failed[0].message ? `: ${failed[0].message}` : '.'} `,
+          h('button', { class: 'btn btn--small', type: 'button', onclick: () => retryAll() }, 'Retry'),
+        ),
+      );
+    }
+    queueLine.replaceChildren(...parts);
     queueLine.hidden = n === 0;
+    // Count down while paused.
+    if (pause && !ticker) ticker = setInterval(showQueue, 1000);
+    if (!pause && ticker) {
+      clearInterval(ticker);
+      ticker = null;
+    }
   };
   showQueue();
   const stopQueueLine = onQueueChange(() => {
-    if (!queueLine.isConnected) return stopQueueLine();
+    // Stop once this home screen has been replaced (a new one, or signed out).
+    if (current !== screen) {
+      if (ticker) clearInterval(ticker);
+      return stopQueueLine();
+    }
     showQueue();
     const n = pendingCount();
     if (n < wasPending) void screen.reload();
     wasPending = n;
   });
 
+  /** Hands the screen to scanning or lookup; coming back builds a fresh home. */
+  const leave = (open: () => void) => {
+    screen.stop();
+    current = null;
+    if (ticker) clearInterval(ticker);
+    open();
+  };
+
   const screen = collectionScreen(root, {
     userId: session.user.id,
+    settings: (lib, changed) =>
+      settingsPage({
+        lib,
+        userId: session.user.id,
+        email: session.user.email ?? '',
+        theme,
+        isDemo: settings?.account_type === 'demo',
+        changed: async (t) => {
+          if (t) theme = t;
+          await changed();
+        },
+      }),
     top: (lib) => {
       const total = lib.comics.reduce((s, c) => s + c.value, 0);
       return [
@@ -204,7 +253,7 @@ async function home(session: Session) {
             'div',
             { class: 'header-side' },
             h('div', { class: 'sticker' }, money(total), h('small', {}, 'estimated value')),
-            h('button', { class: 'btn btn--small', type: 'button', onclick: () => supabase!.auth.signOut() }, 'Sign out'),
+            h('a', { class: 'btn btn--small', href: '#/settings' }, 'Settings'),
           ),
         ),
         h(
@@ -217,9 +266,9 @@ async function home(session: Session) {
               type: 'button',
               onclick: () =>
                 addSheet({
-                  scan: () => void scanScreen(root, goHome),
-                  photo: () => void photoScanScreen(root, goHome),
-                  type: () => lookupScreen(root, goHome),
+                  scan: () => leave(() => void scanScreen(root, goHome)),
+                  photo: () => leave(() => void photoScanScreen(root, goHome)),
+                  type: () => leave(() => lookupScreen(root, goHome)),
                   hand: () => screen.addByHand(),
                 }),
             },
@@ -234,6 +283,12 @@ async function home(session: Session) {
 }
 
 async function start() {
+  // The last color setting, until the account's own loads.
+  try {
+    applyTheme((localStorage.getItem('inkbin.theme') as Theme | null) ?? 'device');
+  } catch {
+    /* private browsing */
+  }
   if (!supabase) return notConfigured();
 
   const render = (session: Session | null) => (session ? home(session) : signIn());

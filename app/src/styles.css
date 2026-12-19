@@ -1301,3 +1301,48 @@ a {
 input[type='checkbox'] {
   accent-color: var(--hot);
 }
+
+/* ---------- Settings (milestone 4.5) ---------- */
+
+.settings h2 {
+  font-size: 34px;
+  margin: 16px 0 4px;
+}
+.settings h3 {
+  font-size: 24px;
+  margin: 24px 0 8px;
+  padding-top: 14px;
+  border-top: var(--border) solid var(--line);
+}
+.settings select {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 16px var(--font-body);
+}
+.stack {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+.status:empty {
+  display: none;
+}
+.status {
+  font-weight: 700;
+}
+.queue-line {
+  display: grid;
+  gap: 6px;
+}
+.queue-failed {
+  color: var(--hot);
+  font-weight: 700;
+}
+a.btn {
+  text-decoration: none;
+}

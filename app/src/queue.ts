@@ -46,6 +46,23 @@ let items: QueueItem[] = [];
 const listeners = new Set<Listener>();
 let running = false;
 let wake: (() => void) | null = null;
+/** The whole queue holds off until this time after "slow down" or a run of failures. */
+let pausedUntil = 0;
+let pauseReason = '';
+/** Lookups in a row that failed to reach the lookup function; reset by any answer. */
+let failStreak = 0;
+
+/** Why the queue is holding off, and until when (ms), or null when it isn't. */
+export function queuePause(): { until: number; reason: string } | null {
+  return pausedUntil > Date.now() && items.some((i) => i.state === 'queued' || i.state === 'waiting')
+    ? { until: pausedUntil, reason: pauseReason }
+    : null;
+}
+
+function pause(seconds: number, reason: string) {
+  pausedUntil = Math.max(pausedUntil, Date.now() + seconds * 1000);
+  pauseReason = reason;
+}
 
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 
@@ -139,6 +156,8 @@ export async function addAnotherCopy(item: QueueItem): Promise<void> {
 
 /** Tries failed and waiting items now. */
 export function retryAll() {
+  pausedUntil = 0;
+  failStreak = 0;
   for (const item of items) {
     if (item.state === 'failed' || item.state === 'waiting') update(item, { state: 'queued', notBefore: 0 });
   }
@@ -169,6 +188,11 @@ const sleep = (ms: number) =>
 async function work() {
   for (;;) {
     const now = Date.now();
+    if (pausedUntil > now && items.some((i) => i.state === 'queued' || i.state === 'waiting')) {
+      emit(null);
+      await sleep(pausedUntil - now);
+      continue;
+    }
     const ready = items.find((i) => (i.state === 'queued' || i.state === 'waiting') && i.notBefore <= now);
     if (ready) {
       await process(ready);
@@ -189,6 +213,7 @@ async function process(item: QueueItem) {
     return update(item, { state: 'waiting', notBefore: Date.now() + 5000, message: 'Offline. Will look it up when you\u2019re back online.' });
   }
   const r = await runLookup({ upc: item.digits });
+  if (r.status !== 'error' || !r.transient) failStreak = 0;
   const barcode = parseComicBarcode(item.digits.slice(0, 12), item.digits.slice(12) || null);
   const issueNumber = barcode?.issue != null ? String(barcode.issue) : undefined;
   try {
@@ -229,15 +254,29 @@ async function process(item: QueueItem) {
         const copyId = await addForReview(review, item.boxId);
         return update(item, { state: 'unknown', title: 'Not in Metron or Comic Vine', review, copyIds: [copyId] });
       }
-      case 'rate_limited':
+      case 'rate_limited': {
+        // Everything else in the queue would get the same answer, so the whole queue waits.
+        const wait = Math.max(5, r.retryAfter);
+        pause(wait, 'The comic database asked us to slow down.');
         return update(item, {
           state: 'waiting',
-          notBefore: Date.now() + Math.max(5, r.retryAfter) * 1000,
-          message: `The comic database asked us to slow down. Trying again in ${r.retryAfter} s.`,
+          attempts: item.attempts - 1, // being told to wait is not a failed try
+          notBefore: Date.now() + wait * 1000,
+          message: `The comic database asked us to slow down. Trying again in ${wait} s.`,
         });
+      }
       case 'demo_limit':
+        // The cap is per day, so the rest of today's barcodes would fail too.
+        for (const other of items) {
+          if (other !== item && (other.state === 'queued' || other.state === 'waiting')) {
+            update(other, { state: 'failed', message: r.message });
+          }
+        }
         return update(item, { state: 'failed', message: r.message });
       default:
+        if (!r.transient) return update(item, { state: 'failed', message: r.message });
+        failStreak++;
+        pause(backoff(failStreak), r.message);
         return retryLater(item, r.message);
     }
   } catch (e) {
@@ -253,6 +292,7 @@ function retryLater(item: QueueItem, message: string) {
 }
 
 addEventListener('online', () => {
-  for (const item of items) if (item.state === 'waiting') item.notBefore = 0;
+  if (pauseReason !== 'The comic database asked us to slow down.') pausedUntil = 0;
+  for (const item of items) if (item.state === 'waiting' && item.notBefore > pausedUntil) item.notBefore = 0;
   kick();
 });

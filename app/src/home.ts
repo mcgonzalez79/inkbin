@@ -41,6 +41,8 @@ export interface HomeHooks {
   userId: string;
   /** The header, the Add comics button and anything else drawn above the screen. */
   top: (lib: Library) => Array<Node | string>;
+  /** The settings page, at #/settings. */
+  settings: (lib: Library, changed: () => Promise<void>) => Array<Node | string>;
 }
 
 interface State {
@@ -65,11 +67,13 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   };
 
   const route = () => {
+    if (location.hash === '#/settings') return { series: null, settings: true };
     const m = /^#\/series\/(.+)$/.exec(location.hash);
-    return m ? { series: decodeURIComponent(m[1]) } : { series: null };
+    return m ? { series: decodeURIComponent(m[1]), settings: false } : { series: null, settings: false };
   };
 
   async function reload() {
+    if (stopped) return;
     try {
       lib = await loadLibrary();
     } catch (e) {
@@ -79,11 +83,12 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     await draw();
   }
 
+  let stopped = false;
   async function draw() {
-    if (!lib) return;
+    if (!lib || stopped) return;
     const r = route();
     const s = r.series ? lib.series.find((x) => x.key === r.series) : null;
-    const body = s ? await seriesPage(s) : await homeView(lib);
+    const body = r.settings ? hooks.settings(lib, reload) : s ? await seriesPage(s) : await homeView(lib);
     // Keep the search box focused while typing.
     const active = document.activeElement as HTMLElement | null;
     const activeId = active?.id;
@@ -515,6 +520,9 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   return {
     reload,
     addByHand: () => editComic(null, ctx),
-    stop: () => window.removeEventListener('hashchange', onHash),
+    stop: () => {
+      stopped = true;
+      window.removeEventListener('hashchange', onHash);
+    },
   };
 }

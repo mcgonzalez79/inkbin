@@ -55,7 +55,9 @@ export type LookupResponse =
   | { status: 'match'; source: Source; issue: SavedIssue; credit: Credit }
   | { status: 'choices'; source: Source; choices: Candidate[]; total: number; credit: Credit; upc?: string }
   | { status: 'rate_limited'; retryAfter: number; message: string }
-  | { status: 'none' | 'demo_limit' | 'error'; message: string };
+  | { status: 'none' | 'demo_limit'; message: string }
+  /** transient: worth trying again later (network, overloaded server); otherwise it needs fixing first. */
+  | { status: 'error'; message: string; transient?: boolean };
 
 export type LookupRequest =
   | { series: string; issue: string; run?: string; year?: string; publisher?: string }
@@ -63,28 +65,43 @@ export type LookupRequest =
   | { upc: string }
   | { pick: { source: Source; id: number; upc?: string } };
 
+/** HTTP answers that mean "busy, try again shortly" rather than "this is broken". */
+const BUSY = new Set([429, 502, 503, 504, 546]);
+
 /** Calls the lookup edge function. Never throws: problems come back as status 'error'. */
 export async function runLookup(body: LookupRequest): Promise<LookupResponse> {
   try {
     const { data, error } = await supabase!.functions.invoke<LookupResponse>('lookup', { body });
-    if (!error && data) return data;
+    if (!error && data) {
+      // The function's own errors (for example a failed save) are usually temporary.
+      return data.status === 'error' ? { ...data, transient: data.transient ?? true } : data;
+    }
     if (error instanceof FunctionsHttpError) {
       const res = error.context as Response;
       if (res.status === 404) {
         return { status: 'error', message: 'The lookup function is not deployed yet (docs/SETUP.md, section 6).' };
       }
+      if (BUSY.has(res.status)) {
+        const retryAfter = Math.min(300, Math.max(5, Number(res.headers.get('Retry-After')) || 15));
+        return { status: 'rate_limited', retryAfter, message: `The lookup is busy. Trying again in ${retryAfter} seconds.` };
+      }
       const payload = await res.json().catch(() => null);
-      return { status: 'error', message: payload?.message ?? `The lookup failed (HTTP ${res.status}).` };
+      if (res.status === 401) {
+        return { status: 'error', message: payload?.message ?? 'Your sign-in has expired. Sign in again.' };
+      }
+      return { status: 'error', transient: res.status >= 500, message: payload?.message ?? `The lookup failed (HTTP ${res.status}).` };
     }
     // An undeployed function's 404 has no CORS headers, so the browser reports it as a failed fetch.
     return {
       status: 'error',
-      message:
-        'Could not reach the lookup. If your connection is fine, the lookup function may not be deployed yet (docs/SETUP.md, section 6).',
+      transient: true,
+      message: navigator.onLine
+        ? 'Could not reach the lookup. If your connection is fine, the lookup function may not be deployed yet (docs/SETUP.md, section 6).'
+        : 'You\u2019re offline.',
     };
   } catch (e) {
     console.error('lookup failed', e);
-    return { status: 'error', message: 'Could not reach the lookup. Check your connection.' };
+    return { status: 'error', transient: true, message: 'Could not reach the lookup. Check your connection.' };
   }
 }
 
