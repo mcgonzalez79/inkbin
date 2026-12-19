@@ -11,6 +11,8 @@ import { lookupScreen } from './lookup';
 import { photoScanScreen } from './photoscan';
 import { onQueueChange, pendingCount, startQueue, stopQueue } from './queue';
 import { scanScreen } from './scan';
+import { collectionScreen } from './home';
+import { money, plural } from './model';
 import { configProblem, supabase, supabaseUrl } from './supabase';
 
 const root = document.getElementById('app')!;
@@ -106,16 +108,13 @@ function signIn(message?: string) {
   show(h('main', { class: 'signin' }, lockup('large'), form));
 }
 
-const ERAS: Array<[string, string]> = [
-  ['Golden, before 1956', 'var(--era-golden)'],
-  ['Silver, before 1970', 'var(--era-silver)'],
-  ['Bronze, before 1985', 'var(--era-bronze)'],
-  ['Modern', 'var(--era-modern)'],
-];
-
 /** The Add comics sheet. Photographing covers (AI) comes in a later milestone. */
-function addSheet(go: Record<'scan' | 'photo' | 'type', () => void>) {
+function addSheet(go: Record<'scan' | 'photo' | 'type' | 'hand', () => void>) {
   const dialog = h('dialog', { class: 'sheet', 'aria-labelledby': 'add-heading' }) as HTMLDialogElement;
+  const close = () => {
+    dialog.close();
+    dialog.remove();
+  };
   const option = (title: string, detail: string, action: () => void) =>
     h(
       'button',
@@ -123,8 +122,7 @@ function addSheet(go: Record<'scan' | 'photo' | 'type', () => void>) {
         class: 'sheet-option',
         type: 'button',
         onclick: () => {
-          dialog.close();
-          dialog.remove();
+          close();
           action();
         },
       },
@@ -136,31 +134,21 @@ function addSheet(go: Record<'scan' | 'photo' | 'type', () => void>) {
     option('Scan barcodes', 'Slide comics past the camera, one after another', go.scan),
     option('Barcode photo', 'One photo of 6 to 8 comics laid flat', go.photo),
     option('Type and tap', 'Search by title and issue, then tap the cover', go.type),
-    h(
-      'button',
-      {
-        class: 'btn btn--block',
-        type: 'button',
-        onclick: () => {
-          dialog.close();
-          dialog.remove();
-        },
-      },
-      'Cancel',
-    ),
+    option('Add by hand', 'Type the details; the rest is filled in from the database', go.hand),
+    h('button', { class: 'btn btn--block', type: 'button', onclick: close }, 'Cancel'),
   );
   dialog.addEventListener('click', (e) => {
-    if (e.target === dialog) {
-      dialog.close();
-      dialog.remove();
-    }
+    if (e.target === dialog) close();
   });
   document.body.append(dialog);
   dialog.showModal();
 }
 
+let current: ReturnType<typeof collectionScreen> | null = null;
+
 async function home(session: Session) {
   startQueue(session.user.id);
+  current?.stop();
   const goHome = () => void home(session);
   const { data: settings } = await supabase!
     .from('user_settings')
@@ -174,15 +162,9 @@ async function home(session: Session) {
     delete document.documentElement.dataset.theme;
   }
 
-  const { count: copyCount } = await supabase!.from('copies').select('id', { count: 'exact', head: true });
-  const { count: seriesCount } = await supabase!.from('user_series').select('series_id', { count: 'exact', head: true });
-  const comics = copyCount ?? 0;
-  const series = seriesCount ?? 0;
-
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-  // Barcodes still being looked up in the background.
+  // Barcodes still being looked up in the background. Reload the box as they land.
   const queueLine = h('p', { class: 'muted queue-line', 'aria-live': 'polite' });
+  let wasPending = pendingCount();
   const showQueue = () => {
     const n = pendingCount();
     queueLine.textContent = n ? `${plural(n, 'barcode')} still to look up. They finish in the background.` : '';
@@ -192,62 +174,63 @@ async function home(session: Session) {
   const stopQueueLine = onQueueChange(() => {
     if (!queueLine.isConnected) return stopQueueLine();
     showQueue();
+    const n = pendingCount();
+    if (n < wasPending) void screen.reload();
+    wasPending = n;
   });
 
-  show(
-    settings?.account_type === 'demo' ? h('div', { class: 'demo-banner' }, 'Demo account. Changes are reset.') : '',
-    h(
-      'header',
-      { class: 'header' },
-      h('div', {}, lockup('small'), h('p', { class: 'count' }, `${plural(comics, 'comic')} in ${series} series`)),
-      h(
-        'div',
-        { class: 'header-side' },
-        h('div', { class: 'sticker' }, '$0', h('small', {}, 'estimated value')),
-        h('button', { class: 'btn', type: 'button', onclick: () => supabase!.auth.signOut() }, 'Sign out'),
-      ),
-    ),
-    h(
-      'main',
-      {},
-      h(
-        'div',
-        { class: 'actions' },
+  const screen = collectionScreen(root, {
+    userId: session.user.id,
+    top: (lib) => {
+      const total = lib.comics.reduce((s, c) => s + c.value, 0);
+      return [
+        settings?.account_type === 'demo' ? h('div', { class: 'demo-banner' }, 'Demo account. Changes are reset.') : '',
         h(
-          'button',
-          {
-            class: 'btn btn--primary btn--block',
-            type: 'button',
-            onclick: () =>
-              addSheet({
-                scan: () => void scanScreen(root, goHome),
-                photo: () => void photoScanScreen(root, goHome),
-                type: () => lookupScreen(root, goHome),
-              }),
-          },
-          'Add comics',
+          'header',
+          { class: 'header' },
+          h(
+            'div',
+            {},
+            h('a', { href: '#/', class: 'home-link', 'aria-label': 'Inkbin home' }, lockup('small')),
+            h(
+              'p',
+              { class: 'count' },
+              lib.comics.length
+                ? `${plural(lib.comics.length, 'comic')} in ${lib.series.length} series`
+                : 'Your box is empty. Add your first comics.',
+            ),
+          ),
+          h(
+            'div',
+            { class: 'header-side' },
+            h('div', { class: 'sticker' }, money(total), h('small', {}, 'estimated value')),
+            h('button', { class: 'btn btn--small', type: 'button', onclick: () => supabase!.auth.signOut() }, 'Sign out'),
+          ),
         ),
-        h('button', { class: 'btn btn--block', type: 'button', onclick: () => lookupScreen(root, goHome) }, 'Look up a comic'),
-        queueLine,
-      ),
-      h(
-        'section',
-        { class: 'section', 'aria-labelledby': 'longbox-heading' },
-        h('h2', { id: 'longbox-heading' }, 'Long box'),
         h(
           'div',
-          { class: 'longbox longbox--empty' },
-          h('p', { class: 'muted' }, 'Your long box is empty. Scanned comics will stand here as spines, one per series.'),
+          { class: 'actions' },
+          h(
+            'button',
+            {
+              class: 'btn btn--primary btn--block btn--big',
+              type: 'button',
+              onclick: () =>
+                addSheet({
+                  scan: () => void scanScreen(root, goHome),
+                  photo: () => void photoScanScreen(root, goHome),
+                  type: () => lookupScreen(root, goHome),
+                  hand: () => screen.addByHand(),
+                }),
+            },
+            'Add comics',
+          ),
+          queueLine,
         ),
-        h(
-          'p',
-          { class: 'legend' },
-          'Wider spines mean more comics.',
-          ...ERAS.map(([label, color]) => h('span', {}, h('i', { style: `background:${color}` }), label)),
-        ),
-      ),
-    ),
-  );
+      ];
+    },
+  });
+  current = screen;
 }
 
 async function start() {
@@ -259,7 +242,11 @@ async function start() {
   await render(data.session);
 
   supabase.auth.onAuthStateChange((event, session) => {
-    if (event === 'SIGNED_OUT') stopQueue();
+    if (event === 'SIGNED_OUT') {
+      stopQueue();
+      current?.stop();
+      current = null;
+    }
     if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') void render(session);
   });
 }
