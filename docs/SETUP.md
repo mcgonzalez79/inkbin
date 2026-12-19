@@ -65,6 +65,125 @@ Variables** and add:
 On your phone, open the address and use **Share → Add to Home Screen** (iPhone)
 or **Install app** (Android) to install Inkbin.
 
+## 5. Comic lookup keys (Metron and Comic Vine)
+
+The `lookup` edge function searches Metron first and falls back to Comic Vine.
+Both need credentials, and they live only as Supabase secrets: never in the
+code, the repo, `.env.local`, or the phone.
+
+### Metron (free account)
+
+1. Go to [metron.cloud](https://metron.cloud/) and choose **Sign up**. Confirm your
+   email if it asks.
+2. That's it: the Metron API signs in with your Metron **username** (usually
+   the name on your profile; if you signed up with your email as the username, use that) and **password** (HTTP Basic auth). There's
+   no separate key.
+3. Limits: 20 requests a minute and 5,000 a day per account.
+
+Tip: give Metron a password you don't use anywhere else, since it's stored as a
+secret the server reads.
+
+### Comic Vine (free API key)
+
+1. Go to [comicvine.gamespot.com/api](https://comicvine.gamespot.com/api/) and sign
+   in or create a free account.
+2. Back on that page, your **API key** is shown (a 40-character string). Copy it.
+3. Limits: about 200 requests per resource per hour. Use is non-commercial only,
+   and pages that show its data should credit Comic Vine.
+
+### Save them as Supabase secrets
+
+In the Supabase dashboard, open your project, then **Edge Functions → Secrets**
+(in the left sidebar), and add these three, exactly as written:
+
+| Secret name         | Value                          |
+| ------------------- | ------------------------------ |
+| `METRON_USERNAME`   | your Metron username (whatever you sign in to Metron with) |
+| `METRON_PASSWORD`   | your Metron password           |
+| `COMICVINE_API_KEY` | your Comic Vine API key        |
+
+Press **Save**. Edge functions read them with `Deno.env.get('METRON_USERNAME')`
+and so on; the app and the phone never see them. To change one later, edit it on
+the same page; no redeploy is needed.
+
+With the Supabase CLI, the same thing is:
+
+```sh
+supabase secrets set METRON_USERNAME=... METRON_PASSWORD=... COMICVINE_API_KEY=...
+```
+
+Two optional secrets:
+
+| Secret name          | Value                                                                  |
+| -------------------- | ---------------------------------------------------------------------- |
+| `COMICVINE_ENABLED`  | `false` turns the Comic Vine fallback off (it's on whenever the key is set) |
+| `DEMO_DAILY_LOOKUPS` | new lookups a day for the demo account (default 25)                    |
+
+### Turning Comic Vine off
+
+Comic Vine's API is for non-commercial use only. If Inkbin ever becomes a paid
+product, add the secret `COMICVINE_ENABLED` = `false`. From then on lookups use
+Metron only, comics Metron doesn't know go to manual entry, and nothing is sent
+to Comic Vine or read from its cached answers. To also clear what Comic Vine
+supplied earlier, run this in **SQL Editor**:
+
+```sql
+delete from public.lookup_cache where source = 'comicvine';
+-- Issues and series that came only from Comic Vine (not ones Metron also filled in):
+update public.copies c
+  set manual_details = coalesce(c.manual_details,
+        jsonb_build_object('series', s.title, 'issue', i.issue_number, 'year', i.year)),
+      issue_id = null, found_in_database = false
+  from public.issues i join public.series s on s.id = i.series_id
+  where c.issue_id = i.id and i.metron_id is null;
+delete from public.issues where metron_id is null;
+delete from public.series where metron_id is null and not exists
+  (select 1 from public.issues where issues.series_id = series.id);
+update public.issues set comicvine_id = null;
+update public.series set comicvine_id = null;
+```
+
+## 6. Turn on the comic lookup
+
+The lookup needs one database update and the `lookup` edge function.
+
+### Run the lookup migration
+
+In **SQL Editor**, paste the whole of
+[`supabase/migrations/20261219000000_lookup.sql`](../supabase/migrations/20261219000000_lookup.sql)
+and run it. It adds the shared rate limiter (so lookups stay under Metron's 20 a
+minute), the demo account's daily cap, and room for cover variants.
+
+### Deploy the edge function
+
+The easy way is to let GitHub deploy it whenever it changes:
+
+1. In Supabase, open your avatar menu → **Account preferences → Access Tokens**
+   ([supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens))
+   and generate a token named `inkbin-github`. Copy it.
+2. In GitHub, **Settings → Secrets and variables → Actions**:
+   - **Secrets** tab: add `SUPABASE_ACCESS_TOKEN` with that token.
+   - **Variables** tab: add `SUPABASE_PROJECT_REF` with your project ref, the
+     `abcd1234` part of `https://abcd1234.supabase.co`.
+3. Merge the pull request that adds the lookup. The merge deploys the function
+   by itself, and so does every later change to `supabase/functions/`. To deploy
+   again by hand, open **Actions → Deploy edge functions → Run workflow** (GitHub
+   only shows that button once the workflow is on `main`).
+
+Or from your computer with the Supabase CLI:
+
+```sh
+supabase login
+supabase functions deploy lookup --remote=abcd1234 --no-verify-jwt
+```
+
+### Try it
+
+Sign in to Inkbin and tap **Look up a comic**. Type `hulk 181`, or open
+**Series, issue and run** to fill in the details. One match shows its full
+details; several show their covers to tap. Each answer is saved to the shared
+catalog and cached, so the same lookup never goes to Metron twice.
+
 ## Local development
 
 ```sh

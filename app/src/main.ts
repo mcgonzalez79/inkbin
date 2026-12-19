@@ -6,6 +6,7 @@ import './styles.css';
 
 import type { Session } from '@supabase/supabase-js';
 import { asset, h } from './dom';
+import { lookupScreen } from './lookup';
 import { configProblem, supabase, supabaseUrl } from './supabase';
 
 const root = document.getElementById('app')!;
@@ -148,6 +149,7 @@ async function home(session: Session) {
         'div',
         { class: 'actions' },
         h('button', { class: 'btn btn--primary btn--block', type: 'button', disabled: true, title: 'Coming in the barcode scanning milestone' }, 'Add comics'),
+        h('button', { class: 'btn btn--block', type: 'button', onclick: () => lookupScreen(root, () => void home(session)) }, 'Look up a comic'),
       ),
       h(
         'section',

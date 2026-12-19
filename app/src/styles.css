@@ -351,3 +351,153 @@ h3 {
   gap: 10px;
   margin-top: 16px;
 }
+
+/* ---------- Look up a comic ---------- */
+
+.screen-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.screen-header h2 {
+  font-size: 30px;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 12px;
+}
+.field-row .field span {
+  font-size: 14px;
+}
+
+.more {
+  margin: -4px 0 14px;
+}
+.more summary {
+  cursor: pointer;
+  font-weight: 700;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.more summary::-webkit-details-marker {
+  display: none;
+}
+.more summary::before {
+  content: '';
+  width: 0;
+  height: 0;
+  margin-right: 10px;
+  border-style: solid;
+  border-width: 6px 0 6px 9px;
+  border-color: transparent transparent transparent currentColor;
+  transition: transform 0.15s;
+}
+.more[open] summary::before {
+  transform: rotate(90deg);
+}
+.more[open] summary {
+  margin-bottom: 8px;
+}
+
+.results {
+  margin-top: 20px;
+}
+.results h2 {
+  font-size: 26px;
+  margin-bottom: 10px;
+}
+
+.cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border: 2px solid var(--edge);
+  border-radius: 3px;
+  background: var(--box);
+}
+.cover--none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mute);
+  font-size: 13px;
+}
+
+.match {
+  display: grid;
+  grid-template-columns: minmax(110px, 34%) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.match h3 {
+  font-size: 26px;
+  margin-bottom: 10px;
+}
+.match dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  font-size: 15px;
+}
+.match dt {
+  font-weight: 700;
+}
+.match dd {
+  margin: 0;
+}
+@media (max-width: 420px) {
+  .match {
+    grid-template-columns: 1fr;
+  }
+  .match .cover {
+    max-width: 200px;
+  }
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+}
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  padding: 8px;
+  border: 2px solid var(--edge);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ink);
+  font: 14px var(--font-body);
+  cursor: pointer;
+}
+.choice-title {
+  font-weight: 700;
+  margin-top: 4px;
+}
+.choice .muted {
+  font-size: 13px;
+}
+
+.credit {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--mute);
+}
+.credits {
+  margin-top: 28px;
+  font-size: 13px;
+  color: var(--mute);
+  text-align: center;
+}
+.credit a,
+.credits a {
+  color: inherit;
+}

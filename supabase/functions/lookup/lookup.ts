@@ -1,0 +1,108 @@
+// The lookup itself: Metron first, then Comic Vine (when turned on).
+// Each source checks the cache before asking the service.
+
+import { normalizeUpc, toSearchQuery } from './query.ts';
+import { CREDITS, ConfigError, DemoLimit, RateLimited } from './types.ts';
+import type { Candidate, IssueDetail, LookupRequest, LookupResponse, Provider, SavedIssue, Source } from './types.ts';
+
+export interface LookupDeps {
+  /** Metron, when its username and password are set. */
+  metron: Provider | null;
+  /** Comic Vine, when its key is set and it is turned on. */
+  comicvine: Provider | null;
+  save: (detail: IssueDetail) => Promise<SavedIssue>;
+}
+
+/** Comic Vine is on when its key is set, unless COMICVINE_ENABLED is false, 0, no or off. */
+export function comicVineEnabled(flag: string | undefined, key: string | undefined): boolean {
+  return Boolean(key) && !/^(false|0|no|off)$/i.test(flag ?? '');
+}
+
+/** Most choices returned at once; the owner narrows with run, year or publisher. */
+const MAX_CHOICES = 24;
+
+const sourceName = (s: Source) => CREDITS[s].name;
+
+export async function lookup(req: LookupRequest, deps: LookupDeps): Promise<LookupResponse> {
+  const providers = [deps.metron, deps.comicvine].filter((p): p is Provider => p !== null);
+  if (!providers.length) {
+    return {
+      status: 'error',
+      message: 'No comic database is set up. Add METRON_USERNAME and METRON_PASSWORD as Supabase secrets (docs/SETUP.md, section 5).',
+    };
+  }
+
+  try {
+    // A choice tapped from an earlier answer.
+    if (req.pick) {
+      const provider = providers.find((p) => p.source === req.pick!.source);
+      if (!provider) {
+        return { status: 'error', message: `${sourceName(req.pick.source)} is turned off, so that choice can't be loaded.` };
+      }
+      return await matched(provider, req.pick.id, deps, normalizeUpc(req.pick.upc) ?? undefined);
+    }
+
+    // A barcode. Only Metron can search by barcode.
+    if (req.upc !== undefined) {
+      const upc = normalizeUpc(req.upc);
+      if (!upc) return { status: 'error', message: 'A comic barcode has 12 digits, or 17 with the add-on.' };
+      const byUpc = providers.filter((p) => p.searchUpc);
+      for (const p of byUpc) {
+        const found = await p.searchUpc!(upc);
+        if (found.total > 0) return await answer(p, found.candidates, found.total, deps, upc);
+      }
+      return {
+        status: 'none',
+        searched: byUpc.map((p) => p.source),
+        message: 'No comic with that barcode was found. Try the series and issue number instead.',
+      };
+    }
+
+    // A typed search.
+    const query = toSearchQuery(req);
+    if (typeof query === 'string') return { status: 'error', message: query };
+    for (const p of providers) {
+      const found = await p.search(query);
+      if (found.total > 0) return await answer(p, found.candidates, found.total, deps);
+    }
+    return {
+      status: 'none',
+      searched: providers.map((p) => p.source),
+      message: `No match for ${query.series} #${query.issue} in ${providers.map((p) => sourceName(p.source)).join(' or ')}.`,
+    };
+  } catch (e) {
+    if (e instanceof RateLimited) {
+      return {
+        status: 'rate_limited',
+        source: e.source,
+        retryAfter: e.retryAfter,
+        message: `${sourceName(e.source)} asked us to slow down. Try again in ${e.retryAfter} seconds.`,
+      };
+    }
+    if (e instanceof DemoLimit) {
+      return { status: 'demo_limit', message: 'The demo account has used today\u2019s new lookups. Saved comics still work.' };
+    }
+    if (e instanceof ConfigError) return { status: 'error', message: e.message };
+    console.error('lookup failed', e);
+    return { status: 'error', message: e instanceof Error ? e.message : 'The lookup failed.' };
+  }
+}
+
+async function matched(p: Provider, id: number, deps: LookupDeps, upc?: string): Promise<LookupResponse> {
+  const detail = await p.getIssue(id, upc);
+  const issue = await deps.save(detail);
+  return { status: 'match', source: p.source, issue, credit: { ...CREDITS[p.source], url: detail.url ?? CREDITS[p.source].url } };
+}
+
+/** One result is a match and gets saved; several are choices for the owner to tap. */
+function answer(p: Provider, candidates: Candidate[], total: number, deps: LookupDeps, upc?: string) {
+  if (total === 1 && candidates.length === 1) return matched(p, candidates[0].id, deps, upc);
+  return Promise.resolve<LookupResponse>({
+    status: 'choices',
+    source: p.source,
+    choices: candidates.slice(0, MAX_CHOICES),
+    total,
+    credit: CREDITS[p.source],
+    ...(upc ? { upc } : {}),
+  });
+}

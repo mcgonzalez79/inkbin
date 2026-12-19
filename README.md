@@ -26,8 +26,8 @@ and a demo account.
 
 ## Build order
 
-1. **Foundation**: schema and RLS, two accounts, installable app shell with the Inkbin style ← *you are here*
-2. Database lookup (Metron, then Comic Vine)
+1. **Foundation**: schema and RLS, two accounts, installable app shell with the Inkbin style
+2. **Database lookup**: Metron, then Comic Vine (switchable off), cached and rate-limited ← *you are here*
 3. Barcode scanning
 4. Core screens
 5. Photo identification
@@ -47,6 +47,9 @@ npm install
 npm run dev
 ```
 
+Edge function tests: `cd supabase/functions && deno test lookup/`
+
 ## Credits
 
-Comic data from [Metron](https://metron.cloud) and [Comic Vine](https://comicvine.gamespot.com).
+Comic data from [Metron](https://metron.cloud) ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/))
+and [Comic Vine](https://comicvine.gamespot.com). The app credits the source on every lookup result.
