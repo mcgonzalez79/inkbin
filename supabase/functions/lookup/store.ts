@@ -79,7 +79,7 @@ export function makeFetcher({ db, source, beforeNetwork, fetchImpl = fetch, slee
 }
 
 const ISSUE_SELECT =
-  'id, series_id, issue_number, cover_date, year, variant, printing, upc, genres, characters, creators, cover_image_url, metron_id, comicvine_id, ' +
+  'id, series_id, issue_number, cover_date, year, variant, printing, upc, genres, characters, creators, cover_image_url, cover_path, variant_art_missing, metron_id, comicvine_id, ' +
   'series:series_id (id, title, run, publisher, start_year, end_year, total_issues, ongoing, metron_id, comicvine_id)';
 
 const idColumns = (source: Source) =>
@@ -126,9 +126,10 @@ async function saveSeries(db: SupabaseClient, s: SeriesDetail): Promise<number> 
 export async function saveIssue(db: SupabaseClient, d: IssueDetail): Promise<SavedIssue> {
   const seriesId = await saveSeries(db, d.series);
   const [own, other] = idColumns(d.source);
+  const printing = d.printing ?? 1;
 
   const find = (col: string, id: number) => {
-    let q = db.from('issues').select('id, metron_id').eq(col, id).eq('printing', 1);
+    let q = db.from('issues').select('id, metron_id').eq(col, id).eq('printing', printing);
     q = d.variant === null ? q.is('variant', null) : q.eq('variant', d.variant);
     return q.maybeSingle();
   };
@@ -141,7 +142,8 @@ export async function saveIssue(db: SupabaseClient, d: IssueDetail): Promise<Sav
     cover_date: d.coverDate,
     year: d.year,
     variant: d.variant,
-    printing: 1,
+    printing,
+    variant_art_missing: d.variantArtMissing ?? false,
     upc: d.upc,
     genres: d.genres,
     characters: d.characters,
@@ -168,7 +170,60 @@ export async function saveIssue(db: SupabaseClient, d: IssueDetail): Promise<Sav
     id = data.id;
   }
 
-  const { data: saved, error } = await db.from('issues').select(ISSUE_SELECT).eq('id', id).single();
+  const read = () => db.from('issues').select(ISSUE_SELECT).eq('id', id).single();
+  let { data: saved, error } = await read();
   if (error) throw new Error(`Reading the saved issue failed: ${error.message}`);
-  return saved as unknown as SavedIssue;
+  const issue = saved as unknown as SavedIssue;
+  if (issue.cover_image_url) {
+    const prefix = await coverPrefix(id, issue.cover_image_url);
+    if (!issue.cover_path?.startsWith(prefix) && (await copyCover(db, prefix, issue.cover_image_url, id))) {
+      ({ data: saved, error } = await read());
+      if (!error) return saved as unknown as SavedIssue;
+    }
+  }
+  return issue;
+}
+
+/** Storage path for an issue's cover, without the extension. It names the image URL, so a new image gets copied again. */
+export async function coverPrefix(issueId: number, url: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(url));
+  const hex = [...new Uint8Array(digest)].slice(0, 5).map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `issues/${issueId}-${hex}`;
+}
+
+const IMAGE_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const MAX_COVER_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Copies the database's cover image into the covers bucket, so it keeps working if the
+ * site changes or goes down. Best effort: a failure leaves the issue with its image URL only.
+ */
+export async function copyCover(
+  db: SupabaseClient,
+  prefix: string,
+  url: string,
+  issueId: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  try {
+    const res = await fetchImpl(url, { headers: { 'User-Agent': 'Inkbin/0.1' }, signal: AbortSignal.timeout(8000) });
+    const type = (res.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
+    const ext = IMAGE_TYPES[type];
+    if (!res.ok || !ext) {
+      console.warn(`cover copy skipped for issue ${issueId}: HTTP ${res.status}, ${type || 'no type'}`);
+      await res.body?.cancel();
+      return false;
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength > MAX_COVER_BYTES) return false;
+    const path = `${prefix}.${ext}`;
+    const { error: upload } = await db.storage.from('covers').upload(path, bytes, { contentType: type, upsert: true });
+    if (upload) throw upload;
+    const { error } = await db.from('issues').update({ cover_path: path }).eq('id', issueId);
+    if (error) throw error;
+    return true;
+  } catch (e) {
+    console.warn(`cover copy failed for issue ${issueId}`, e);
+    return false;
+  }
 }

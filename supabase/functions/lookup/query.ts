@@ -54,6 +54,23 @@ export function normalizeUpc(raw: string | undefined): string | null {
   return digits.length === 12 || digits.length === 17 ? digits : null;
 }
 
+/** What a comic's 5-digit add-on says: issue number (3 digits), cover (1 digit) and printing (1 digit). */
+export interface AddOn {
+  issue: number;
+  cover: number;
+  printing: number;
+}
+
+/** Reads the add-on of a 17-digit barcode, or null when there is none. */
+export function readAddOn(upc: string): AddOn | null {
+  if (!/^\d{17}$/.test(upc)) return null;
+  const a = upc.slice(12);
+  return { issue: Number(a.slice(0, 3)), cover: Number(a[3]), printing: Number(a[4]) };
+}
+
+/** "Cover B" for cover digit 2; the main cover (1, or 0) has no variant name. */
+export const coverName = (cover: number) => (cover > 1 && cover <= 26 ? `Cover ${String.fromCharCode(64 + cover)}` : null);
+
 /** Every word of the search appears in the title (ignoring case, punctuation and "the"). */
 export function titleMatches(title: string, series: string): boolean {
   const norm = (s: string) =>

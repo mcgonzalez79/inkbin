@@ -75,6 +75,10 @@ export interface IssueDetail {
   year: number | null;
   /** Cover variant name, or null for the main cover. */
   variant: string | null;
+  /** Printing, from the barcode add-on. 1 when not known. */
+  printing?: number;
+  /** The variant came from the barcode add-on and image is the main cover, not the variant's art. */
+  variantArtMissing?: boolean;
   upc: string | null;
   genres: string[];
   characters: string[];
@@ -97,6 +101,9 @@ export interface SavedIssue {
   characters: string[];
   creators: Creator[];
   cover_image_url: string | null;
+  /** The cover copied into the covers storage bucket, when the copy worked. */
+  cover_path: string | null;
+  variant_art_missing: boolean;
   metron_id: number | null;
   comicvine_id: number | null;
   series: {

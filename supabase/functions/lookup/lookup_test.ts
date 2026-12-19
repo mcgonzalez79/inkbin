@@ -1,9 +1,10 @@
 // Run with: cd supabase/functions && deno test lookup/
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { comicVineProvider } from './comicvine.ts';
-import { comicVineEnabled, lookup } from './lookup.ts';
+import { comicVineEnabled, lookup, withAddOn } from './lookup.ts';
 import { metronProvider } from './metron.ts';
-import { normalizeIssue, normalizeUpc, parseShortSearch, titleMatches, toSearchQuery } from './query.ts';
+import { coverName, normalizeIssue, normalizeUpc, parseShortSearch, readAddOn, titleMatches, toSearchQuery } from './query.ts';
+import { copyCover, coverPrefix } from './store.ts';
 import { RateLimited } from './types.ts';
 import type { Fetcher, IssueDetail, SavedIssue } from './types.ts';
 
@@ -273,4 +274,88 @@ Deno.test('lookup: a rate limit tells the app when to retry', async () => {
 Deno.test('lookup: nothing set up', async () => {
   const r = await lookup({ q: 'hulk 181' }, { metron: null, comicvine: null, save: saved });
   assertEquals(r.status, 'error');
+});
+
+// ---------------------------------------------------------------- barcode add-on
+
+Deno.test('the add-on gives issue, cover and printing', () => {
+  assertEquals(readAddOn('75960608954700111'), { issue: 1, cover: 1, printing: 1 });
+  assertEquals(readAddOn('75960608954718123'), { issue: 181, cover: 2, printing: 3 });
+  assertEquals(readAddOn('759606089547'), null);
+  assertEquals(coverName(1), null);
+  assertEquals(coverName(0), null);
+  assertEquals(coverName(2), 'Cover B');
+});
+
+const detail = (upc: string | null, variant: string | null = null) =>
+  ({ source: 'metron', id: 7, number: '1', upc, variant, series: { title: 'Hulk' } }) as unknown as IssueDetail;
+
+Deno.test('withAddOn: a barcode the database lists changes nothing', () => {
+  const d = detail('75960608954700111');
+  assertEquals(withAddOn(d, '75960608954700111'), d);
+  assertEquals(withAddOn(d, undefined), d);
+  assertEquals(withAddOn(d, '759606089547'), d);
+});
+
+Deno.test('withAddOn: an unlisted cover becomes a variant with stand-in art', () => {
+  const d = withAddOn(detail('75960608954700111'), '75960608954700121');
+  assertEquals(d.variant, 'Cover B');
+  assertEquals(d.variantArtMissing, true);
+  assertEquals(d.upc, '75960608954700121');
+  assertEquals(d.printing, undefined);
+});
+
+Deno.test('withAddOn: a later printing is kept apart; a named variant stays', () => {
+  const d = withAddOn(detail('75960608954700111', 'Virgin cover'), '75960608954700122');
+  assertEquals(d.variant, 'Virgin cover');
+  assertEquals(d.variantArtMissing, undefined);
+  assertEquals(d.printing, 2);
+});
+
+Deno.test('withAddOn: the main cover of a 12-digit listing just gains the add-on', () => {
+  const d = withAddOn(detail('759606089547'), '75960608954700111');
+  assertEquals(d.variant, null);
+  assertEquals(d.upc, '75960608954700111');
+});
+
+Deno.test('lookup: a barcode match passes the add-on to the saved issue', async () => {
+  let savedDetail: IssueDetail | undefined;
+  const metron = {
+    ...provider('metron', 1),
+    searchUpc: () => Promise.resolve({ candidates: [{ ...listItemCandidate('metron'), id: 1 }], total: 1 }),
+    getIssue: () => Promise.resolve(detail('75960608954718111')),
+  };
+  const r = await lookup({ upc: '75960608954718131' }, {
+    metron,
+    comicvine: null,
+    save: (d) => {
+      savedDetail = d;
+      return saved(d);
+    },
+  });
+  assertEquals(r.status, 'match');
+  assertEquals(savedDetail?.variant, 'Cover C');
+});
+
+// ---------------------------------------------------------------- cover copy
+
+Deno.test('cover paths name the image URL', async () => {
+  const a = await coverPrefix(5, 'https://example.com/a.jpg');
+  assertEquals(a, await coverPrefix(5, 'https://example.com/a.jpg'));
+  assert(a.startsWith('issues/5-'));
+  assert(a !== (await coverPrefix(5, 'https://example.com/b.jpg')));
+});
+
+Deno.test('copyCover uploads an image and records its path', async () => {
+  const calls: string[] = [];
+  const db = {
+    storage: { from: (b: string) => ({ upload: (p: string) => (calls.push(`upload ${b}/${p}`), Promise.resolve({ error: null })) }) },
+    from: (t: string) => ({ update: (f: Record<string, unknown>) => ({ eq: () => (calls.push(`update ${t} ${f.cover_path}`), Promise.resolve({ error: null })) }) }),
+  } as unknown as Parameters<typeof copyCover>[0];
+  const image = () => Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/jpeg' } }));
+  assert(await copyCover(db, 'issues/5-ab', 'https://x/a.jpg', 5, image));
+  assertEquals(calls, ['upload covers/issues/5-ab.jpg', 'update issues issues/5-ab.jpg']);
+
+  const page = () => Promise.resolve(new Response('<html>', { headers: { 'Content-Type': 'text/html' } }));
+  assertEquals(await copyCover(db, 'issues/5-ab', 'https://x/a.jpg', 5, page), false);
 });

@@ -7,6 +7,9 @@ import './styles.css';
 import type { Session } from '@supabase/supabase-js';
 import { asset, h } from './dom';
 import { lookupScreen } from './lookup';
+import { photoScanScreen } from './photoscan';
+import { onQueueChange, pendingCount, startQueue, stopQueue } from './queue';
+import { scanScreen } from './scan';
 import { configProblem, supabase, supabaseUrl } from './supabase';
 
 const root = document.getElementById('app')!;
@@ -109,7 +112,55 @@ const ERAS: Array<[string, string]> = [
   ['Modern', 'var(--era-modern)'],
 ];
 
+/** The Add comics sheet. Photographing covers (AI) comes in a later milestone. */
+function addSheet(go: Record<'scan' | 'photo' | 'type', () => void>) {
+  const dialog = h('dialog', { class: 'sheet', 'aria-labelledby': 'add-heading' }) as HTMLDialogElement;
+  const option = (title: string, detail: string, action: () => void) =>
+    h(
+      'button',
+      {
+        class: 'sheet-option',
+        type: 'button',
+        onclick: () => {
+          dialog.close();
+          dialog.remove();
+          action();
+        },
+      },
+      h('strong', {}, title),
+      h('span', { class: 'muted' }, detail),
+    );
+  dialog.append(
+    h('h2', { id: 'add-heading' }, 'Add comics'),
+    option('Scan barcodes', 'Slide comics past the camera, one after another', go.scan),
+    option('Barcode photo', 'One photo of 6 to 8 comics laid flat', go.photo),
+    option('Type and tap', 'Search by title and issue, then tap the cover', go.type),
+    h(
+      'button',
+      {
+        class: 'btn btn--block',
+        type: 'button',
+        onclick: () => {
+          dialog.close();
+          dialog.remove();
+        },
+      },
+      'Cancel',
+    ),
+  );
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) {
+      dialog.close();
+      dialog.remove();
+    }
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 async function home(session: Session) {
+  startQueue(session.user.id);
+  const goHome = () => void home(session);
   const { data: settings } = await supabase!
     .from('user_settings')
     .select('account_type, theme')
@@ -128,6 +179,19 @@ async function home(session: Session) {
   const series = seriesCount ?? 0;
 
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+  // Barcodes still being looked up in the background.
+  const queueLine = h('p', { class: 'muted queue-line', 'aria-live': 'polite' });
+  const showQueue = () => {
+    const n = pendingCount();
+    queueLine.textContent = n ? `${plural(n, 'barcode')} still to look up. They finish in the background.` : '';
+    queueLine.hidden = n === 0;
+  };
+  showQueue();
+  const stopQueueLine = onQueueChange(() => {
+    if (!queueLine.isConnected) return stopQueueLine();
+    showQueue();
+  });
 
   show(
     settings?.account_type === 'demo' ? h('div', { class: 'demo-banner' }, 'Demo account. Changes are reset.') : '',
@@ -148,8 +212,22 @@ async function home(session: Session) {
       h(
         'div',
         { class: 'actions' },
-        h('button', { class: 'btn btn--primary btn--block', type: 'button', disabled: true, title: 'Coming in the barcode scanning milestone' }, 'Add comics'),
-        h('button', { class: 'btn btn--block', type: 'button', onclick: () => lookupScreen(root, () => void home(session)) }, 'Look up a comic'),
+        h(
+          'button',
+          {
+            class: 'btn btn--primary btn--block',
+            type: 'button',
+            onclick: () =>
+              addSheet({
+                scan: () => void scanScreen(root, goHome),
+                photo: () => void photoScanScreen(root, goHome),
+                type: () => lookupScreen(root, goHome),
+              }),
+          },
+          'Add comics',
+        ),
+        h('button', { class: 'btn btn--block', type: 'button', onclick: () => lookupScreen(root, goHome) }, 'Look up a comic'),
+        queueLine,
       ),
       h(
         'section',
@@ -180,6 +258,7 @@ async function start() {
   await render(data.session);
 
   supabase.auth.onAuthStateChange((event, session) => {
+    if (event === 'SIGNED_OUT') stopQueue();
     if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') void render(session);
   });
 }
