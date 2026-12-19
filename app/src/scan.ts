@@ -4,7 +4,7 @@
 
 import { DuplicateGuard, describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode';
 import { listBoxes, missingChanges, type Box } from './collection';
-import { decode, warmUpDecoder } from './decoder';
+import { decode, readAddOnNear, warmUpDecoder } from './decoder';
 import { h } from './dom';
 import {
   addAnotherCopy,
@@ -239,8 +239,24 @@ async function runSession(
   toast.hidden = true;
   const recent = h('ul', { class: 'scan-list scan-list--overlay' });
   const asideBtn = h('button', { class: 'btn', type: 'button' }, 'No barcode') as HTMLButtonElement;
-  const noAddOnBtn = h('button', { class: 'btn btn--warn', type: 'button' }, 'Add without the 5-digit code') as HTMLButtonElement;
-  noAddOnBtn.hidden = true;
+  // Shown when the barcode is read but its 5-digit code isn't: type it, or add the comic without it.
+  const addOnInput = h('input', {
+    inputmode: 'numeric',
+    pattern: '[0-9]*',
+    maxlength: '5',
+    placeholder: '00111',
+    autocomplete: 'off',
+    'aria-label': 'The 5-digit code beside the barcode',
+  }) as HTMLInputElement;
+  const addTyped = h('button', { class: 'btn btn--primary', type: 'button' }, 'Add') as HTMLButtonElement;
+  const addWithout = h('button', { class: 'btn', type: 'button' }, 'Add without it') as HTMLButtonElement;
+  const noAddOn = h(
+    'div',
+    { class: 'scanner-addon' },
+    h('p', { class: 'scanner-status' }, 'Can\u2019t read the small 5-digit code? Type it:'),
+    h('div', { class: 'addon-entry' }, addOnInput, addTyped, addWithout),
+  );
+  noAddOn.hidden = true;
 
   let torchOn = false;
   const caps = (track.getCapabilities?.() ?? {}) as MediaTrackCapabilities & { torch?: boolean };
@@ -298,15 +314,35 @@ async function runSession(
 
   // A UPC read without its add-on: say "Hold steady", and after a few seconds offer to add it anyway.
   let holding: { barcode: ComicBarcode; since: number } | null = null;
-  noAddOnBtn.addEventListener('click', () => {
+  const closeNoAddOn = () => {
+    holding = null;
+    addOnInput.value = '';
+    addOnInput.blur();
+    noAddOn.hidden = true;
+  };
+  const typing = () => document.activeElement === addOnInput || addOnInput.value !== '';
+  addOnInput.addEventListener('input', () => (addOnInput.value = addOnInput.value.replace(/\D/g, '').slice(0, 5)));
+  addOnInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') addTyped.click();
+  });
+  addTyped.addEventListener('click', () => {
+    if (!holding) return;
+    const typed = parseComicBarcode(holding.barcode.upc, addOnInput.value);
+    if (!typed?.addOn) {
+      status.textContent = 'Type all 5 digits of the small code.';
+      return;
+    }
+    accept(typed, true);
+    closeNoAddOn();
+  });
+  addWithout.addEventListener('click', () => {
     if (!holding) return;
     accept(holding.barcode, true);
-    holding = null;
-    noAddOnBtn.hidden = true;
+    closeNoAddOn();
   });
 
   const accept = (barcode: ComicBarcode, force = false) => {
-    if (!force && !guard.accept(barcode.digits)) return;
+    if (!guard.accept(barcode.digits) && !force) return;
     sound.beep();
     navigator.vibrate?.(60);
     enqueue(barcode.digits, boxId, session);
@@ -342,7 +378,7 @@ async function runSession(
         h('div', { class: 'scanner-top-buttons' }, torchBtn, h('button', { class: 'btn btn--primary', type: 'button', onclick: finish }, 'Done')),
       ),
       toast,
-      h('div', { class: 'scanner-bottom' }, status, noAddOnBtn, recent, h('div', { class: 'scanner-buttons' }, asideBtn)),
+      h('div', { class: 'scanner-bottom' }, status, noAddOn, recent, h('div', { class: 'scanner-buttons' }, asideBtn)),
     ),
   );
   renderRecent();
@@ -352,6 +388,7 @@ async function runSession(
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   const MAX_SIDE = 1280;
   let lastNoAddOn = 0;
+  let lastCloser = 0;
   while (running) {
     const started = performance.now();
     if (video.readyState >= 2 && document.visibilityState === 'visible' && video.videoWidth) {
@@ -362,27 +399,44 @@ async function runSession(
       try {
         const codes = await decode(ctx.getImageData(0, 0, canvas.width, canvas.height));
         if (!running) break;
-        const parsed = codes.map((c) => parseComicBarcode(c.text, c.addOn));
-        const full = parsed.filter((b): b is ComicBarcode => Boolean(b?.addOn));
-        const bare = parsed.find((b): b is ComicBarcode => Boolean(b && !b.addOn));
+        const parsed = codes.map((c) => ({ code: c, barcode: parseComicBarcode(c.text, c.addOn) }));
+        let full = parsed.flatMap((p) => (p.barcode?.addOn ? [p.barcode] : []));
+        const bareHit = parsed.find((p) => p.barcode && !p.barcode.addOn);
+        // Only the UPC: look again, closer, at full camera resolution, for the small code.
+        if (!full.length && bareHit && performance.now() - lastCloser > 350) {
+          lastCloser = performance.now();
+          const near = await readAddOnNear(
+            video,
+            video.videoWidth,
+            video.videoHeight,
+            bareHit.code.box.map((p) => ({ x: p.x / scale, y: p.y / scale })),
+          ).catch(() => null);
+          if (!running) break;
+          const closer = near && parseComicBarcode(near.text, near.addOn);
+          if (closer?.addOn && closer.upc === bareHit.barcode!.upc) full = [closer];
+        }
+        const bare = bareHit?.barcode ?? null;
         if (full.length) {
           full.forEach((b) => accept(b));
-          holding = null;
-          noAddOnBtn.hidden = true;
+          if (!typing()) closeNoAddOn();
         } else if (bare) {
-          // Only the UPC: wait for the add-on.
-          if (!holding || holding.barcode.upc !== bare.upc) holding = { barcode: bare, since: Date.now() };
-          lastNoAddOn = Date.now();
-          status.textContent = 'Hold steady\u2026 reading the small 5-digit code';
-          if (Date.now() - holding.since > 3000) noAddOnBtn.hidden = false;
+          // Only the UPC: keep that comic from counting twice, and wait for the add-on.
+          if (guard.touchUpc(bare.upc)) {
+            // Just counted; it's still in view.
+            lastNoAddOn = Date.now();
+          } else {
+            if (!holding || holding.barcode.upc !== bare.upc) {
+              if (!typing()) holding = { barcode: bare, since: Date.now() };
+            }
+            lastNoAddOn = Date.now();
+            status.textContent = 'Hold steady\u2026 reading the small 5-digit code';
+            if (holding && Date.now() - holding.since > 3000) noAddOn.hidden = false;
+          }
         } else if (codes.length && parsed.every((b) => !b)) {
           status.textContent = 'That isn\u2019t a comic\u2019s barcode';
         } else if (Date.now() - lastNoAddOn > 2500) {
           status.textContent = 'Point the camera at a barcode';
-          if (holding && Date.now() - lastNoAddOn > 6000) {
-            holding = null;
-            noAddOnBtn.hidden = true;
-          }
+          if (holding && Date.now() - lastNoAddOn > 6000 && !typing()) closeNoAddOn();
         }
       } catch (e) {
         console.error('barcode reader failed', e);

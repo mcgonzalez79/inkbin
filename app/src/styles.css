@@ -666,6 +666,7 @@ h3 {
 }
 .scanner-bottom {
   bottom: 0;
+  grid-template-columns: minmax(0, 1fr);
   padding-top: 12px;
   padding-bottom: max(12px, env(safe-area-inset-bottom));
   background: linear-gradient(transparent, rgb(0 0 0 / 0.75) 30%);
@@ -681,7 +682,7 @@ h3 {
 .toast {
   position: absolute;
   left: 50%;
-  top: 56%;
+  top: calc(max(12px, env(safe-area-inset-top)) + 64px);
   transform: translateX(-50%);
   max-width: 90%;
   padding: 10px 16px;
@@ -698,9 +699,11 @@ h3 {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .scan-item {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -775,8 +778,39 @@ h3 {
   margin-bottom: 14px;
 }
 .photo-found {
-  padding-left: 1.6em;
+  list-style: none;
+  padding: 0;
   margin: 0 0 12px;
+}
+.photo-found .num {
+  flex: none;
+  font-weight: 700;
+  min-width: 1.6em;
+}
+.addon-entry {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0 0;
+}
+.addon-entry input {
+  width: 7.5em;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 2px solid var(--edge);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 18px var(--font-body);
+  letter-spacing: 0.12em;
+}
+.scanner .addon-entry {
+  justify-content: center;
+}
+.scanner .addon-entry input {
+  background: #fff;
+  color: #1b2230;
+  border-color: #fff;
 }
 .photo-found li + li {
   margin-top: 6px;
@@ -793,4 +827,8 @@ h3 {
   height: 22px;
   margin-top: 2px;
   flex: none;
+}
+
+.photo-found .addon-entry {
+  margin-left: 4.2em;
 }

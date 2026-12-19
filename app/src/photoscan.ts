@@ -2,7 +2,7 @@
 // in it is read and queued, the same as in continuous scan. No AI is used.
 
 import { describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode';
-import { decode, warmUpDecoder, type DecodedBarcode } from './decoder';
+import { decode, readAddOnNear, warmUpDecoder, type DecodedBarcode } from './decoder';
 import { h } from './dom';
 import { enqueue } from './queue';
 import { boxPicker, summaryScreen } from './scan';
@@ -11,6 +11,8 @@ interface Found {
   code: DecodedBarcode;
   barcode: ComicBarcode;
   checkbox: HTMLInputElement;
+  /** For a barcode read without its 5-digit code: type it here. */
+  addOnInput?: HTMLInputElement;
 }
 
 /** Draws the photo into a canvas no larger than maxSide, and returns its pixels. */
@@ -91,6 +93,13 @@ export async function photoScanScreen(root: HTMLElement, back: () => void) {
     const found: Found[] = [];
     let notComic = 0;
     const parsed = read.codes.map((code) => ({ code, barcode: parseComicBarcode(code.text, code.addOn) }));
+    // A barcode read without its add-on: look again, closer, at the area around it.
+    for (const p of parsed) {
+      if (!p.barcode || p.barcode.addOn) continue;
+      const near = await readAddOnNear(read.canvas, read.canvas.width, read.canvas.height, p.code.box).catch(() => null);
+      const closer = near && parseComicBarcode(near.text, near.addOn);
+      if (closer?.addOn && closer.upc === p.barcode.upc) p.barcode = closer;
+    }
     // The reader can report a barcode twice, with and without its add-on: keep the full one.
     const withAddOn = new Set(parsed.flatMap((p) => (p.barcode?.addOn ? [p.barcode.upc] : [])));
     for (const { code, barcode } of parsed) {
@@ -103,7 +112,17 @@ export async function photoScanScreen(root: HTMLElement, back: () => void) {
       seen.add(barcode.digits);
       const checkbox = h('input', { type: 'checkbox' }) as HTMLInputElement;
       checkbox.checked = Boolean(barcode.addOn);
-      found.push({ code, barcode, checkbox });
+      const addOnInput = barcode.addOn
+        ? undefined
+        : (h('input', {
+            inputmode: 'numeric',
+            pattern: '[0-9]*',
+            maxlength: '5',
+            placeholder: '00111',
+            autocomplete: 'off',
+            'aria-label': `The 5-digit code beside barcode ${barcode.upc}`,
+          }) as HTMLInputElement);
+      found.push({ code, barcode, checkbox, addOnInput });
     }
     // Number them in reading order: top to bottom, then left to right.
     const top = (f: Found) => Math.min(...f.code.box.map((p) => p.y));
@@ -148,29 +167,41 @@ export async function photoScanScreen(root: HTMLElement, back: () => void) {
       h(
         'ol',
         { class: 'photo-found' },
-        ...found.map((f) =>
-          h(
+        ...found.map((f, i) => {
+          const title = h('strong', {}, describeBarcode(f.barcode));
+          const detail = h('span', { class: 'muted' }, f.barcode.addOn ? ` ${f.barcode.upc} ${f.barcode.addOn}` : ' The 5-digit code wasn\u2019t read. Type it:');
+          if (f.addOnInput) {
+            const bareUpc = f.barcode.upc;
+            f.addOnInput.addEventListener('input', () => {
+              const input = f.addOnInput!;
+              input.value = input.value.replace(/\D/g, '').slice(0, 5);
+              const typed = parseComicBarcode(bareUpc, input.value.length === 5 ? input.value : null);
+              if (!typed) return;
+              f.barcode = typed;
+              title.textContent = describeBarcode(typed);
+              if (typed.addOn) f.checkbox.checked = true;
+              label();
+            });
+          }
+          return h(
             'li',
             {},
             h(
               'label',
               { class: 'check' },
+              h('span', { class: 'num' }, `${i + 1}.`),
               f.checkbox,
-              h(
-                'span',
-                {},
-                h('strong', {}, describeBarcode(f.barcode)),
-                h('span', { class: 'muted' }, f.barcode.addOn ? ` ${f.barcode.upc} ${f.barcode.addOn}` : ' The 5-digit code wasn\u2019t read'),
-              ),
+              h('span', {}, title, detail),
             ),
-          ),
-        ),
+            f.addOnInput ? h('div', { class: 'addon-entry' }, f.addOnInput) : '',
+          );
+        }),
       ),
       missingAddOn
         ? h(
             'p',
             { class: 'muted' },
-            'Amber barcodes were read without their 5-digit code, so the issue can\u2019t be told apart. Tick them to add them for review anyway, or scan those comics again.',
+            'Amber barcodes were read without their 5-digit code, so the issue can\u2019t be told apart. Type the code, or tick them to add them for review anyway.',
           )
         : '',
       h(

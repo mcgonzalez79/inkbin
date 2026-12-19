@@ -53,3 +53,13 @@ test('the duplicate guard ignores a barcode while it stays in view', () => {
   g.forget('b');
   assert.ok(g.accept('b', 9002));
 });
+
+test('a comic held in view stays counted once while only its UPC is read', () => {
+  const g = new DuplicateGuard(4000);
+  assert.ok(g.accept('75960608954300111', 0));
+  assert.ok(g.touchUpc('759606089543', 3000));
+  assert.ok(g.touchUpc('759606089543', 6000));
+  assert.ok(!g.touchUpc('761941341828', 6000), 'a different series was never counted');
+  assert.ok(!g.accept('75960608954300111', 9000), 'the add-on came back while the UPC was still in view');
+  assert.ok(g.accept('75960608954300211', 9100), 'the next issue of the same series still counts');
+});

@@ -90,6 +90,22 @@ export class DuplicateGuard {
     return last === undefined || now - last > this.quietMs;
   }
 
+  /**
+   * A UPC was seen without its add-on: keep every counted barcode of that UPC quiet too,
+   * so a comic held in view isn't counted again when the add-on drops in and out.
+   * Returns true when such a comic was just counted (so there is nothing to wait for).
+   */
+  touchUpc(upc: string, now = Date.now()): boolean {
+    let counted = false;
+    for (const [k, t] of this.seen) {
+      if (k.startsWith(upc) && k.length > upc.length && now - t <= this.quietMs) {
+        this.seen.set(k, now);
+        counted = true;
+      }
+    }
+    return counted;
+  }
+
   /** Forget a barcode, so the next read of it counts (used by "+1 copy"). */
   forget(digits: string) {
     this.seen.delete(digits);
