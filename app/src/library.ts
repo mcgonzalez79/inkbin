@@ -1,0 +1,220 @@
+// Loading and saving the owner's collection for the core screens. Runs on the phone under
+// row-level security, so every query only ever sees the signed-in user's rows.
+
+import { listBoxes } from './collection';
+import type { SavedIssue } from './lookup';
+import {
+  formFields,
+  groupSeries,
+  issueFields,
+  manualDetails,
+  nextYearSource,
+  parseValue,
+  toComic,
+  type Comic,
+  type ComicFields,
+  type CopyRow,
+  type DetailKey,
+  type Goal,
+  type GoalRow,
+  type IssueRow,
+  type Series,
+} from './model';
+import { supabase } from './supabase';
+
+const COPY_COLUMNS =
+  'id, issue_id, box_id, photo_path, photo_source, condition, estimated_value, year_source, year_guess, needs_review, ' +
+  'found_in_database, notes, added_at, manual_details, ' +
+  'issue:issues (id, series_id, issue_number, cover_date, year, variant, printing, genres, characters, cover_image_url, ' +
+  'cover_path, variant_art_missing, series:series (id, title, run, publisher, start_year, end_year, total_issues))';
+
+export interface Library {
+  comics: Comic[];
+  series: Series[];
+  goals: Map<string, GoalRow>;
+}
+
+/** Every copy the owner has, a page of 1000 at a time, plus their collecting goals. */
+export async function loadLibrary(): Promise<Library> {
+  const rows: CopyRow[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase!
+      .from('copies')
+      .select(COPY_COLUMNS)
+      .order('id')
+      .range(from, from + 999);
+    if (error) throw new Error(`Could not load your comics: ${error.message}`);
+    rows.push(...((data ?? []) as unknown as CopyRow[]));
+    if (!data || data.length < 1000) break;
+  }
+  const goals = new Map<string, GoalRow>();
+  const [db, manual] = await Promise.all([
+    supabase!.from('user_series').select('series_id, collecting_goal, issue_count_override'),
+    supabase!.from('user_manual_series').select('key, collecting_goal, issue_count_override'),
+  ]);
+  for (const g of (db.data ?? []) as Array<GoalRow & { series_id: number }>) goals.set(`s:${g.series_id}`, g);
+  // Before the milestone 4 migration runs this table is missing; typed series just have no goal yet.
+  if (manual.error) console.warn('Collecting goals for typed series are unavailable', manual.error);
+  for (const g of (manual.data ?? []) as Array<GoalRow & { key: string }>) goals.set(`m:${g.key}`, g);
+
+  const comics = rows.map(toComic);
+  return { comics, series: groupSeries(comics, goals), goals };
+}
+
+/** Sets a series' collecting goal and, for a full run, the owner's issue count (null = use the database's). */
+export async function setGoal(s: Series, goal: Goal, count?: number | null) {
+  const fields: Record<string, unknown> = { collecting_goal: goal };
+  if (count !== undefined) fields.issue_count_override = count;
+  const { error } = s.seriesId
+    ? await supabase!.from('user_series').upsert({ series_id: s.seriesId, ...fields }, { onConflict: 'user_id,series_id' })
+    : await supabase!.from('user_manual_series').upsert({ key: s.key.slice(2), ...fields }, { onConflict: 'user_id,key' });
+  if (error) {
+    throw new Error(
+      /user_manual_series/.test(error.message)
+        ? 'Goals for comics typed by hand need the milestone 4 migration (supabase/migrations/20261221000000_core_screens.sql).'
+        : `Could not save the goal: ${error.message}`,
+    );
+  }
+}
+
+// ---------------------------------------------------------------- pictures
+
+const signed = new Map<string, { url: string; until: number }>();
+
+/** Signed URLs for private storage paths, cached for most of their hour. */
+export async function signPaths(bucket: 'covers' | 'photos', paths: string[]): Promise<void> {
+  const now = Date.now();
+  const need = [...new Set(paths)].filter((p) => {
+    const s = signed.get(`${bucket}/${p}`);
+    return !s || s.until < now;
+  });
+  for (let i = 0; i < need.length; i += 100) {
+    const { data } = await supabase!.storage.from(bucket).createSignedUrls(need.slice(i, i + 100), 3600);
+    for (const d of data ?? []) {
+      if (d.signedUrl && d.path) signed.set(`${bucket}/${d.path}`, { url: d.signedUrl, until: now + 50 * 60_000 });
+    }
+  }
+}
+
+/** Signs every thumbnail the given comics need. */
+export async function signComics(comics: Comic[]) {
+  await Promise.all([
+    signPaths('photos', comics.filter((c) => c.ownPhoto).map((c) => c.photoPath!)),
+    signPaths('covers', comics.filter((c) => !c.ownPhoto && c.coverPath).map((c) => c.coverPath!)),
+  ]);
+}
+
+/** The thumbnail to show: the owner's photo, the stored database cover, then the database's own link. */
+export function thumbUrl(c: Comic): string | null {
+  if (c.ownPhoto) return signed.get(`photos/${c.photoPath}`)?.url ?? null;
+  if (c.coverPath) return signed.get(`covers/${c.coverPath}`)?.url ?? c.coverUrl;
+  return c.coverUrl;
+}
+
+/** Shrinks a photo to at most 1400 px on its long side, as a JPEG. */
+async function shrink(file: File): Promise<Blob> {
+  const img = await createImageBitmap(file);
+  const r = Math.min(1, 1400 / Math.max(img.width, img.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.width * r);
+  canvas.height = Math.round(img.height * r);
+  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+  img.close();
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read that photo.'))), 'image/jpeg', 0.85),
+  );
+}
+
+/** "Add my own photo": uploads it under the owner's folder and makes it the comic's thumbnail. */
+export async function addOwnPhoto(c: Comic, file: File, userId: string) {
+  const blob = await shrink(file);
+  const path = `${userId}/copy-${c.id}-${Date.now()}.jpg`;
+  const { error } = await supabase!.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg' });
+  if (error) throw new Error(`Could not upload the photo: ${error.message}`);
+  const { error: saved } = await supabase!.from('copies').update({ photo_path: path, photo_source: 'own_photo' }).eq('id', c.id);
+  if (saved) throw new Error(`Could not save the photo: ${saved.message}`);
+  if (c.ownPhoto && c.photoPath) await supabase!.storage.from('photos').remove([c.photoPath]);
+}
+
+// ---------------------------------------------------------------- saving a comic
+
+/** A database issue a comic is (or is about to be) linked to. */
+export interface LinkedIssue {
+  id: number;
+  seriesId: number;
+  fields: Record<DetailKey, string>;
+  hasCover: boolean;
+}
+
+export const linkFromLookup = (i: SavedIssue): LinkedIssue => ({
+  id: i.id,
+  seriesId: i.series_id ?? i.series.id,
+  fields: issueFields(i as unknown as IssueRow),
+  hasCover: !!(i.cover_path || i.cover_image_url),
+});
+
+export const linkFromComic = (c: Comic): LinkedIssue | null =>
+  c.issueId && c.seriesId && c.dbFields
+    ? { id: c.issueId, seriesId: c.seriesId, fields: c.dbFields as Record<DetailKey, string>, hasCover: !!(c.coverPath || c.coverUrl) }
+    : null;
+
+export interface SaveInput {
+  /** The comic being edited, or null for Add by hand. */
+  comic: Comic | null;
+  fields: ComicFields;
+  /** The database issue it is linked to now (kept, or found by a lookup), or null for none. */
+  issue: LinkedIssue | null;
+  yearChecked: boolean;
+}
+
+/** Saves the edit sheet. Returns the copy's id. */
+export async function saveComic({ comic, fields, issue, yearChecked }: SaveInput): Promise<number> {
+  const db = issue?.fields ?? null;
+  const before = comic ? formFields(comic) : null;
+  const value = parseValue(fields.value);
+  const row: Record<string, unknown> = {
+    issue_id: issue?.id ?? null,
+    manual_details: manualDetails(fields, db, comic?.manual ?? {}),
+    found_in_database: !!issue,
+    condition: fields.condition.trim() || null,
+    estimated_value: value,
+    notes: fields.notes.trim() || null,
+    year_source: nextYearSource(fields, comic, db?.year ?? '', yearChecked),
+    needs_review: false,
+  };
+  if (!row.issue_id && !row.manual_details) throw new Error('Type at least a series or an issue number.');
+  if (!before || before.condition !== fields.condition.trim()) row.condition_source = row.condition ? 'owner' : null;
+  if (!before || before.value !== fields.value.trim()) {
+    row.value_source = value === null ? null : 'owner';
+    row.value_updated_at = value === null ? null : new Date().toISOString();
+  }
+  if (issue && !comic?.ownPhoto) row.photo_source = issue.hasCover ? 'stock_cover' : null;
+  if (!issue && !comic?.ownPhoto) row.photo_source = null;
+
+  let id = comic?.id;
+  if (id) {
+    const { error } = await supabase!.from('copies').update(row).eq('id', id);
+    if (error) throw new Error(`Could not save the comic: ${error.message}`);
+  } else {
+    const inbox = (await listBoxes())[0];
+    const { data, error } = await supabase!
+      .from('copies')
+      .insert({ ...row, box_id: inbox?.id ?? null })
+      .select('id')
+      .single();
+    if (error || !data) throw new Error(`Could not save the comic: ${error?.message}`);
+    id = data.id as number;
+  }
+  if (issue) {
+    await supabase!
+      .from('user_series')
+      .upsert({ series_id: issue.seriesId }, { onConflict: 'user_id,series_id', ignoreDuplicates: true });
+  }
+  return id!;
+}
+
+export async function deleteComic(c: Comic) {
+  const { error } = await supabase!.from('copies').delete().eq('id', c.id);
+  if (error) throw new Error(`Could not delete the comic: ${error.message}`);
+  if (c.ownPhoto && c.photoPath) await supabase!.storage.from('photos').remove([c.photoPath]);
+}

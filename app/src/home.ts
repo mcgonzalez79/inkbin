@@ -1,0 +1,520 @@
+// The core screens: the long box home (spines, search, filter and sort, all series)
+// and the series page (collecting goal, run map, issue grid). Routes live in the URL hash
+// so the phone's back gesture works: #/ for home, #/series/<key> for a series.
+
+import { comicTitle, editComic, showComic, thumb, type ComicContext } from './comic';
+import { h } from './dom';
+import { loadLibrary, setGoal, signComics, type Library } from './library';
+import {
+  filterOptions,
+  filtersActive,
+  FILTER_FIELDS,
+  issueGrid,
+  matches,
+  money,
+  NO_FILTERS,
+  plural,
+  rangeText,
+  runMap,
+  searchTokens,
+  seriesYears,
+  sortComics,
+  sortSeries,
+  SORTS,
+  type Comic,
+  type Era,
+  type Filters,
+  type Series,
+  type SortKey,
+} from './model';
+
+export const ERA_LABELS: Array<[Era, string]> = [
+  ['golden', 'Golden, before 1956'],
+  ['silver', 'Silver, before 1970'],
+  ['bronze', 'Bronze, before 1985'],
+  ['modern', 'Modern, or no year yet'],
+];
+const eraVar = (e: Era) => `var(--era-${e})`;
+const PAGE = 5;
+
+export interface HomeHooks {
+  userId: string;
+  /** The header, the Add comics button and anything else drawn above the screen. */
+  top: (lib: Library) => Array<Node | string>;
+}
+
+interface State {
+  query: string;
+  filters: Filters;
+  sort: SortKey;
+  page: number;
+  /** Where the last list page started, so a change of search starts at page 1. */
+  sig: string;
+}
+
+export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
+  let lib: Library | null = null;
+  const state: State = { query: '', filters: { ...NO_FILTERS }, sort: 'name', page: 0, sig: '' };
+
+  const ctx: ComicContext = {
+    userId: hooks.userId,
+    changed: async () => {
+      await reload();
+    },
+    find: (id) => lib?.comics.find((c) => c.id === id),
+  };
+
+  const route = () => {
+    const m = /^#\/series\/(.+)$/.exec(location.hash);
+    return m ? { series: decodeURIComponent(m[1]) } : { series: null };
+  };
+
+  async function reload() {
+    try {
+      lib = await loadLibrary();
+    } catch (e) {
+      root.replaceChildren(h('p', { class: 'error', role: 'alert' }, e instanceof Error ? e.message : 'Could not load your comics.'));
+      return;
+    }
+    await draw();
+  }
+
+  async function draw() {
+    if (!lib) return;
+    const r = route();
+    const s = r.series ? lib.series.find((x) => x.key === r.series) : null;
+    const body = s ? await seriesPage(s) : await homeView(lib);
+    // Keep the search box focused while typing.
+    const active = document.activeElement as HTMLElement | null;
+    const activeId = active?.id;
+    const caret = active instanceof HTMLInputElement ? active.selectionStart : null;
+    root.replaceChildren(...hooks.top(lib), ...body);
+    if (activeId) {
+      const again = document.getElementById(activeId);
+      if (again instanceof HTMLInputElement) {
+        again.focus();
+        if (caret !== null) again.setSelectionRange(caret, caret);
+      }
+    }
+  }
+
+  const openSeries = (s: Series) => {
+    location.hash = `#/series/${encodeURIComponent(s.key)}`;
+    window.scrollTo(0, 0);
+  };
+
+  // ---------------------------------------------------------------- home
+
+  async function homeView(lib: Library): Promise<Array<Node | string>> {
+    const tokens = searchTokens(state.query);
+    const searching = tokens.length > 0 || filtersActive(state.filters);
+    const sig = [state.query, JSON.stringify(state.filters), state.sort].join('|');
+    if (sig !== state.sig) {
+      state.sig = sig;
+      state.page = 0;
+    }
+
+    const out: Array<Node | string> = [];
+    if (!lib.comics.length) {
+      out.push(
+        h(
+          'section',
+          { class: 'section' },
+          h('div', { class: 'longbox longbox--empty' }, h('p', { class: 'muted' }, 'Your long box is empty. Scanned comics will stand here as spines, one per series.')),
+          legend(),
+        ),
+      );
+      return out;
+    }
+
+    const sorted = sortSeries(lib.series, state.sort);
+    if (!searching) out.push(longBox(sorted));
+    out.push(searchBar(lib));
+
+    if (searching) {
+      const found = sortComics(lib.comics.filter((c) => matches(c, tokens, state.filters)), state.sort);
+      const { items, nav } = paged(found);
+      await signComics(items);
+      out.push(
+        h(
+          'section',
+          { class: 'section', 'aria-live': 'polite' },
+          h(
+            'div',
+            { class: 'result-head' },
+            h('p', {}, `${found.length} of ${plural(lib.comics.length, 'comic')} match, about ${money(found.reduce((s, c) => s + c.value, 0))}`),
+            h('button', { class: 'btn btn--small', type: 'button', onclick: clearSearch }, 'Clear'),
+          ),
+          ...(found.length ? items.map(comicRow) : [h('p', { class: 'muted' }, 'Nothing matches. Check the spelling or clear a filter.')]),
+          nav,
+        ),
+      );
+    } else {
+      const { items, nav } = paged(sorted);
+      await signComics(items.map((s) => s.cover).filter((c): c is Comic => !!c));
+      out.push(h('section', { class: 'section' }, h('h2', {}, 'All series'), ...items.map(seriesCard), nav));
+    }
+    return out;
+  }
+
+  function clearSearch() {
+    state.query = '';
+    state.filters = { ...NO_FILTERS };
+    void draw();
+  }
+
+  function legend() {
+    return h(
+      'p',
+      { class: 'legend' },
+      'Spine width is how many you own. Color is the era:',
+      ...ERA_LABELS.map(([e, label]) => h('span', {}, h('i', { style: `background:${eraVar(e)}` }), label)),
+    );
+  }
+
+  function longBox(list: Series[]) {
+    // Spines show the title, like a real spine; the run only when two runs of a title are owned.
+    const titles = new Map<string, number>();
+    for (const s of list) titles.set(s.title.toLowerCase(), (titles.get(s.title.toLowerCase()) ?? 0) + 1);
+    const spines = list.map((s) => {
+      const label = s.key === 'm:|' || (titles.get(s.title.toLowerCase()) ?? 0) > 1 ? s.name : s.title;
+      let hash = 0;
+      for (const ch of s.key) hash = (hash * 31 + ch.charCodeAt(0)) % 997;
+      const flag = s.reviewCount > 0 || s.yearsToCheck > 0;
+      const width = Math.min(84, 32 + s.comics.length * 10);
+      const height = Math.min(232, Math.max(190 + (hash % 36), 44 + label.length * 11));
+      return h(
+        'button',
+        {
+          class: 'spine',
+          type: 'button',
+          style: `width:${width}px;height:${height}px;background:${eraVar(s.era)}`,
+          'aria-label': `${s.name}, ${plural(s.comics.length, 'comic')}${flag ? ', needs a look' : ''}. Open`,
+          onclick: () => openSeries(s),
+        },
+        flag ? h('i', { 'aria-hidden': 'true' }) : '',
+        h('span', {}, label),
+      );
+    });
+    return h(
+      'section',
+      { class: 'section', 'aria-label': 'Your long box' },
+      h('div', { class: 'longbox' }, ...spines),
+      legend(),
+    );
+  }
+
+  function searchBar(lib: Library) {
+    const find = h('input', {
+      id: 'find',
+      type: 'search',
+      class: 'search',
+      placeholder: 'Search: hulk 181, wolverine, marvel',
+      'aria-label': 'Search your comics',
+      autocomplete: 'off',
+      enterkeyhint: 'search',
+    }) as HTMLInputElement;
+    find.value = state.query;
+    find.addEventListener('input', () => {
+      state.query = find.value;
+      void draw();
+    });
+
+    const sort = h('select', { id: 'sort', 'aria-label': 'Sort' }) as HTMLSelectElement;
+    for (const [k, label] of SORTS) sort.append(h('option', { value: k }, label));
+    sort.value = state.sort;
+    sort.addEventListener('change', () => {
+      state.sort = sort.value as SortKey;
+      void draw();
+    });
+
+    const opts = filterOptions(lib.comics);
+    const selects = FILTER_FIELDS.map(([k, label]) => {
+      const sel = h('select', { id: `flt-${k}`, 'aria-label': `Filter by ${label.toLowerCase()}` }) as HTMLSelectElement;
+      sel.append(h('option', { value: '' }, `Any ${label.toLowerCase()}`));
+      for (const [key, text, n] of opts[k]) sel.append(h('option', { value: key }, `${text} (${n})`));
+      sel.value = state.filters[k] as string;
+      sel.addEventListener('change', () => {
+        (state.filters[k] as string) = sel.value;
+        void draw();
+      });
+      return sel;
+    });
+    const check = (k: 'review' | 'years', label: string) => {
+      const box = h('input', { type: 'checkbox', id: `flt-${k}` }) as HTMLInputElement;
+      box.checked = state.filters[k];
+      box.addEventListener('change', () => {
+        state.filters[k] = box.checked;
+        void draw();
+      });
+      return h('label', { class: 'check' }, box, h('span', {}, label));
+    };
+
+    const details = h(
+      'details',
+      { class: 'more filters' },
+      h('summary', {}, filtersActive(state.filters) ? 'Filter and sort (filtered)' : 'Filter and sort'),
+      h('label', { class: 'field' }, h('span', {}, 'Sort'), sort),
+      h('div', { class: 'filter-grid' }, ...selects),
+      h('div', { class: 'filter-checks' }, check('review', 'Needs review'), check('years', 'Year not verified')),
+    ) as HTMLDetailsElement;
+    details.open = filtersOpen;
+    details.addEventListener('toggle', () => (filtersOpen = details.open));
+    return h('section', { class: 'section search-bar' }, find, details);
+  }
+
+  function paged<T>(list: T[]) {
+    const pages = Math.max(1, Math.ceil(list.length / PAGE));
+    state.page = Math.min(state.page, pages - 1);
+    const go = (n: number) => {
+      state.page = n;
+      void draw().then(() => document.querySelector('.pager')?.closest('section')?.scrollIntoView());
+    };
+    const nav =
+      pages > 1
+        ? h(
+            'nav',
+            { class: 'pager', 'aria-label': 'Pages' },
+            h('button', { class: 'btn', type: 'button', disabled: state.page === 0, onclick: () => go(state.page - 1) }, 'Previous'),
+            h('span', {}, `Page ${state.page + 1} of ${pages}`),
+            h('button', { class: 'btn', type: 'button', disabled: state.page >= pages - 1, onclick: () => go(state.page + 1) }, 'Next'),
+          )
+        : '';
+    return { items: list.slice(state.page * PAGE, state.page * PAGE + PAGE), nav };
+  }
+
+  function seriesCard(s: Series) {
+    const sub = [s.publisher, seriesYears(s)].filter(Boolean).join(', ');
+    const state =
+      s.goal === 'just_what_i_have'
+        ? ', just what you have'
+        : s.missingCount
+          ? `, ${s.missingCount} missing`
+          : s.goal === 'full_run' && s.span
+            ? ', complete'
+            : '';
+    const bar = s.span > 1
+      ? h(
+          'div',
+          { class: 'bar', 'aria-hidden': 'true' },
+          h('i', { class: s.missingCount ? '' : 'full', style: `width:${Math.round(((s.span - s.missingCount) / s.span) * 100)}%` }),
+        )
+      : '';
+    return h(
+      'button',
+      { class: 'item', type: 'button', onclick: () => openSeries(s) },
+      thumb(s.cover),
+      h(
+        'div',
+        {},
+        h('strong', {}, s.name),
+        sub ? h('div', { class: 'small muted' }, sub) : '',
+        h('div', { class: 'small' }, plural(s.comics.length, 'comic') + state + (s.reviewCount ? `, ${s.reviewCount} to review` : '')),
+        bar,
+      ),
+      h('div', { class: 'val' }, s.value ? money(s.value) : ''),
+    );
+  }
+
+  function comicRow(c: Comic) {
+    const meta = [c.publisher, c.year, c.genres.slice(0, 2).join(', ')].filter(Boolean).join(', ');
+    return h(
+      'button',
+      { class: 'item', type: 'button', onclick: () => void showComic(c, ctx) },
+      thumb(c),
+      h(
+        'div',
+        {},
+        h('strong', {}, comicTitle(c) + (c.variant ? ` (${c.variant})` : '') + (c.needsReview ? ' (check)' : '')),
+        meta ? h('div', { class: 'small muted' }, meta) : '',
+        c.characters.length ? h('div', { class: 'small muted' }, c.characters.slice(0, 6).join(', ')) : '',
+      ),
+      h('div', { class: 'val' }, c.value ? money(c.value) : ''),
+    );
+  }
+
+  // ---------------------------------------------------------------- series page
+
+  async function seriesPage(s: Series): Promise<Array<Node | string>> {
+    await signComics(s.comics);
+    const goalNote = h('p', { class: 'error', role: 'alert' });
+    goalNote.hidden = true;
+    const saveGoal = async (goal: Series['goal'], count?: number | null) => {
+      try {
+        await setGoal(s, goal, count);
+        await reload();
+      } catch (e) {
+        goalNote.textContent = e instanceof Error ? e.message : 'Could not save the goal.';
+        goalNote.hidden = false;
+      }
+    };
+    const pressed = (label: string, on: boolean, goal: Series['goal']) =>
+      h('button', { class: 'btn', type: 'button', 'aria-pressed': on ? 'true' : 'false', onclick: () => void saveGoal(goal) }, label);
+
+    const goal: Node[] = [];
+    if (s.key !== 'm:|') {
+      goal.push(
+        h('p', { class: 'goal-q' }, s.goal ? 'Collecting:' : 'Do you want the full run of this series?'),
+        h(
+          'div',
+          { class: 'seg', role: 'group', 'aria-label': 'What are you collecting?' },
+          pressed('Full run', s.goal === 'full_run', 'full_run'),
+          pressed('Just what I have', s.goal === 'just_what_i_have', 'just_what_i_have'),
+        ),
+      );
+      if (s.goal === 'full_run') {
+        const count = h('input', {
+          type: 'number',
+          min: '1',
+          max: '5000',
+          inputmode: 'numeric',
+          placeholder: s.dbTotal ? String(s.dbTotal) : 'not known',
+        }) as HTMLInputElement;
+        count.value = s.total && s.total !== s.dbTotal ? String(s.total) : '';
+        count.addEventListener('change', () => {
+          const n = parseInt(count.value, 10);
+          void saveGoal('full_run', n > 0 ? n : null);
+        });
+        goal.push(
+          h(
+            'label',
+            { class: 'field' },
+            h('span', {}, 'Issues in the full run'),
+            count,
+            h(
+              'small',
+              { class: 'muted' },
+              s.dbTotal
+                ? `The database says ${s.dbTotal}. Type a number only if that is wrong.`
+                : 'The database doesn\u2019t know this run\u2019s length. Type it if you know it.',
+            ),
+          ),
+        );
+      }
+      goal.push(goalNote);
+    }
+
+    const hi = s.owned[s.owned.length - 1];
+    const missingLine =
+      s.goal === 'just_what_i_have'
+        ? 'You\u2019re only collecting the issues you have, so nothing is listed as missing.'
+        : s.missingCount
+          ? `Missing ${s.goal === 'full_run' ? 'from the full run' : `between #${s.owned[0]} and #${hi}`}: ${rangeText(s.missing)}.`
+          : s.span > 1
+            ? s.goal === 'full_run'
+              ? 'You have every issue in the run.'
+              : `No gaps between #${s.owned[0]} and #${hi}.`
+            : '';
+    const note =
+      s.goal === 'full_run' && !s.total && hi
+        ? `The length of the run isn\u2019t known, so issues are only counted up to your highest, #${hi}.`
+        : s.goal || s.key === 'm:|'
+          ? ''
+          : 'Until you choose, gaps are found only between the lowest and highest issue you own.';
+
+    const back = h(
+      'button',
+      {
+        class: 'btn back',
+        type: 'button',
+        onclick: () => {
+          location.hash = '#/';
+        },
+      },
+      '\u2190 All series',
+    );
+
+    return [
+      back,
+      h(
+        'div',
+        { class: 'pulled', style: `background:${eraVar(s.era)}` },
+        h('h2', {}, s.name),
+        h('p', {}, [s.publisher, seriesYears(s)].filter(Boolean).join(', ') || '\u00a0'),
+        s.value ? h('div', { class: 'sticker' }, money(s.value), h('small', {}, 'estimated value')) : '',
+      ),
+      h('p', {}, `You own ${plural(s.comics.length, 'comic')}${s.value ? `, worth about ${money(s.value)}` : ''}.`),
+      ...goal,
+      missingLine ? h('p', { class: 'missing-line' }, missingLine) : '',
+      runMapView(s),
+      note ? h('p', { class: 'muted small' }, note) : '',
+      h('div', { class: 'grid' }, ...issueGrid(s).map((cell) => (cell.kind === 'comic' ? coverCell(cell.comic) : gapCell(cell.from, cell.to)))),
+    ];
+  }
+
+  function runMapView(s: Series) {
+    const map = runMap(s);
+    if (!map) return '';
+    const cells: Node[] = [];
+    for (let r = 1; r <= map.end; r += 10) {
+      cells.push(h('span', { class: 'rl', 'aria-hidden': 'true' }, `${r}\u2013${Math.min(r + 9, map.end)}`));
+      for (let n = r; n < r + 10; n++) {
+        cells.push(
+          n > map.end
+            ? h('span', { class: 'mk none', 'aria-hidden': 'true' })
+            : h('span', {
+                class: `mk ${map.owned.has(n) ? 'own' : 'miss'}${map.faded ? ' off' : ''}`,
+                title: `#${n} ${map.owned.has(n) ? 'owned' : 'missing'}`,
+                'aria-hidden': 'true',
+              }),
+        );
+      }
+    }
+    let missing = 0;
+    for (let n = 1; n <= map.end; n++) if (!map.owned.has(n)) missing++;
+    return h(
+      'div',
+      { class: 'runmap', style: `--era:${eraVar(s.era)}` },
+      h(
+        'div',
+        { class: 'rmap', role: 'img', 'aria-label': `You own ${map.owned.size} of ${map.end} issues${missing ? `. Missing ${missing}` : ''}.` },
+        ...cells,
+      ),
+      h(
+        'div',
+        { class: 'rkey' },
+        h('span', {}, h('b', {}), 'Owned'),
+        h('span', {}, h('b', { class: 'm' }), map.faded ? 'Not owned yet' : 'Missing'),
+      ),
+      map.faded ? h('p', { class: 'muted small' }, 'Choose \u201cFull run\u201d above to count the faded squares as missing.') : '',
+    );
+  }
+
+  function coverCell(c: Comic) {
+    const cap = [c.year, c.variant, c.value ? money(c.value) : ''].filter(Boolean).join(', ');
+    return h(
+      'div',
+      { class: 'cell' },
+      h(
+        'button',
+        { class: 'slot', type: 'button', 'aria-label': `Open ${comicTitle(c)}`, onclick: () => void showComic(c, ctx) },
+        thumb(c, 'slot-img'),
+        h('span', {}, `#${c.issue || '?'}${c.needsReview ? ' check' : ''}`),
+      ),
+      h('div', { class: 'cap' }, cap),
+    );
+  }
+
+  function gapCell(a: number, b: number) {
+    return h(
+      'div',
+      { class: 'cell' },
+      h('div', { class: 'slot gap', title: 'Missing' }, a === b ? `#${a}` : `#${a}\u2013${b}`),
+      h('div', { class: 'cap' }, 'missing'),
+    );
+  }
+
+  let filtersOpen = false;
+  const onHash = () => {
+    if (!root.isConnected) return window.removeEventListener('hashchange', onHash);
+    void draw();
+  };
+  window.addEventListener('hashchange', onHash);
+  void reload();
+
+  return {
+    reload,
+    addByHand: () => editComic(null, ctx),
+    stop: () => window.removeEventListener('hashchange', onHash),
+  };
+}
