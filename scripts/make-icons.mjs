@@ -13,10 +13,10 @@ import sharp from 'sharp';
 const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'app', 'public', 'brand');
 mkdirSync(out, { recursive: true });
 
-const INK = '#1B2230';
-const BOARD = '#E8EBE5'; // app --bg token, chosen over the logo canvas's #DCD9D2
-const RED = '#D6402E'; // app --hot token, chosen over the logo canvas's #D6372B
-const ERA = { golden: '#D4B040', silver: '#AEB8C2', bronze: '#D09A62', modern: '#8DB89F' };
+const INK = '#171412'; // Newsprint ink
+const BOARD = '#EFE6D2'; // Newsprint paper, the app's --bg
+const RED = '#C4291C'; // Newsprint red, the app's --hot
+const ERA = { golden: '#E8B92E', silver: '#A9B3BC', bronze: '#CF8A4E', modern: '#6FAE86' };
 
 // Geometry copied from the Inkbin prototype's header logo (viewBox 0 0 92 80).
 // Spines stand behind the box front and stop just inside it, so the slot stays clear.
@@ -58,7 +58,7 @@ const files = {
   'inkbin-mark-ink.svg': svg(markBody({ spineColors: false, ink: INK })),
   'inkbin-mark-on-red.svg': svg(`<rect width="120" height="120" fill="${RED}"/>${centered(markBody({ spineColors: false, ink: '#FFFFFF' }))}`, SQUARE),
   'inkbin-app-icon.svg': svg(tile(BOARD, markBody({ stroke: 4 })), SQUARE),
-  'inkbin-app-icon-dark.svg': svg(`<rect width="120" height="120" fill="#141922"/>${tile(BOARD, markBody({ stroke: 4 }))}`, SQUARE),
+  'inkbin-app-icon-dark.svg': svg(`<rect width="120" height="120" fill="#15171E"/>${tile(BOARD, markBody({ stroke: 4 }))}`, SQUARE),
   'inkbin-favicon.svg': svg(markBody({ outlines: false, handle: false })),
 };
 

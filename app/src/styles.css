@@ -1,21 +1,30 @@
-/* Inkbin visual style, ported from the prototype. See the build spec, "Visual style". */
+/* Inkbin visual style: palette B "Newsprint" (chosen 2026-12-19). Cream newsprint,
+   black ink, logo red, a process blue, halftone dots in the header, condensed italic caps. */
 
 :root {
-  --bg: #e8ebe5;
-  --card: #f6f7f4;
-  --ink: #1b2230;
-  --mute: #4a5366;
-  --edge: #1b2230;
-  --line: #c3cabf;
-  --hot: #d6402e;
-  --box: #cbd1c8;
-  --bar: #5e86a6;
-  --tagline: #4a5262;
+  --bg: #efe6d2;
+  --card: #fbf6ea;
+  --ink: #171412;
+  --mute: #57504a;
+  --edge: #171412; /* thick outlines: the long box, the series panel */
+  --line: #cdbfa2; /* thin borders: cards, inputs, dividers */
+  --hot: #c4291c;
+  --on-hot: #fff8ea;
+  --accent: #1f5aa6;
+  --box: #e2d5b8; /* inside of the long box */
+  --bar: #1f5aa6;
+  --tagline: #57504a;
+  --dots: rgb(196 41 28 / 0.22);
+  --ok: #2f7d4a;
 
-  --era-golden: #d4b040;
-  --era-silver: #aeb8c2;
-  --era-bronze: #d09a62;
-  --era-modern: #8db89f;
+  --era-golden: #e8b92e;
+  --era-silver: #a9b3bc;
+  --era-bronze: #cf8a4e;
+  --era-modern: #6fae86;
+  --era-ink: #171412;
+
+  --border: 1.5px;
+  --radius: 6px;
 
   --font-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
   --font-body: 'Atkinson Hyperlegible', system-ui, sans-serif;
@@ -26,30 +35,38 @@
 /* Dark theme: follows the phone unless the owner picks one in Settings. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: #151a24;
-    --card: #1e2431;
-    --ink: #e8ebe5;
-    --mute: #a9b1c0;
-    --edge: #5b6781;
-    --line: #3a4357;
-    --hot: #ff7a66;
-    --box: #242b3a;
-    --bar: #8fb3cc;
-    --tagline: #b9bfca;
+    --bg: #15171e;
+    --card: #20232d;
+    --ink: #f3ead5;
+    --mute: #b5ab97;
+    --edge: #6b6f7c;
+    --line: #3a3e4a;
+    --hot: #ff6b57;
+    --on-hot: #15171e;
+    --accent: #7aa7e8;
+    --box: #1b1d25;
+    --bar: #7aa7e8;
+    --tagline: #b5ab97;
+    --dots: rgb(255 107 87 / 0.22);
+    --ok: #6fc48e;
     color-scheme: dark;
   }
 }
 :root[data-theme='dark'] {
-  --bg: #151a24;
-  --card: #1e2431;
-  --ink: #e8ebe5;
-  --mute: #a9b1c0;
-  --edge: #5b6781;
-  --line: #3a4357;
-  --hot: #ff7a66;
-  --box: #242b3a;
-  --bar: #8fb3cc;
-  --tagline: #b9bfca;
+  --bg: #15171e;
+  --card: #20232d;
+  --ink: #f3ead5;
+  --mute: #b5ab97;
+  --edge: #6b6f7c;
+  --line: #3a3e4a;
+  --hot: #ff6b57;
+  --on-hot: #15171e;
+  --accent: #7aa7e8;
+  --box: #1b1d25;
+  --bar: #7aa7e8;
+  --tagline: #b5ab97;
+  --dots: rgb(255 107 87 / 0.22);
+  --ok: #6fc48e;
   color-scheme: dark;
 }
 
@@ -81,9 +98,15 @@ h1,
 h2,
 h3 {
   font-family: var(--font-display);
-  font-weight: 600;
+  font-weight: 800;
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
   line-height: 1;
   margin: 0;
+}
+a {
+  color: var(--accent);
 }
 
 [hidden] {
@@ -163,7 +186,17 @@ h3 {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 20px;
+  margin: calc(-1 * max(16px, env(safe-area-inset-top))) -16px 20px;
+  padding: max(16px, env(safe-area-inset-top)) 16px 16px;
+  border-bottom: var(--border) solid var(--line);
+  /* Halftone dots that fade out toward the left, like a cheap color print. */
+  background-color: var(--bg);
+  background-image: linear-gradient(90deg, var(--bg) 35%, transparent 85%),
+    radial-gradient(var(--dots) 1.1px, transparent 1.5px);
+  background-size: 100% 100%, 6px 6px;
+}
+.demo-banner + .header {
+  margin-top: -12px;
 }
 .header .count {
   color: var(--mute);
@@ -179,9 +212,10 @@ h3 {
 .sticker {
   display: inline-block;
   background: var(--hot);
-  color: #fff;
+  color: var(--on-hot);
   font-family: var(--font-display);
-  font-weight: 700;
+  font-weight: 800;
+  font-style: italic;
   font-size: 1.9rem;
   text-align: center;
   line-height: 1;
@@ -203,20 +237,12 @@ h3 {
 
 .demo-banner {
   background: var(--hot);
-  color: #fff;
+  color: var(--on-hot);
   text-align: center;
   font-weight: 700;
   font-size: 14px;
   padding: 4px 8px;
   margin: calc(-1 * max(16px, env(safe-area-inset-top))) -16px 12px;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .demo-banner {
-    color: var(--bg);
-  }
-}
-:root[data-theme='dark'] .demo-banner {
-  color: var(--bg);
 }
 
 /* ---------- Buttons, cards, forms ---------- */
@@ -228,17 +254,17 @@ h3 {
   min-height: 44px;
   min-width: 44px;
   padding: 8px 16px;
-  border: 2px solid var(--edge);
-  border-radius: 6px;
+  border: var(--border) solid var(--ink);
+  border-radius: var(--radius);
   background: var(--card);
   color: var(--ink);
   font: 700 16px var(--font-body);
   cursor: pointer;
 }
 .btn--primary {
-  background: var(--ink);
-  color: var(--bg);
-  border-color: var(--ink);
+  background: var(--hot);
+  color: var(--on-hot);
+  border-color: var(--hot);
 }
 .btn--block {
   width: 100%;
@@ -250,8 +276,8 @@ h3 {
 
 .card {
   background: var(--card);
-  border: 2px solid var(--edge);
-  border-radius: 6px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
   padding: 16px;
 }
 
@@ -268,9 +294,9 @@ h3 {
   width: 100%;
   min-height: 44px;
   padding: 8px 12px;
-  border: 2px solid var(--edge);
-  border-radius: 6px;
-  background: var(--bg);
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
   color: var(--ink);
   font: 16px var(--font-body);
 }
@@ -303,7 +329,7 @@ h3 {
 
 .longbox {
   background: var(--box);
-  border: 3px solid var(--edge);
+  border: 2.5px solid var(--edge);
   border-radius: 4px;
   padding: 16px 14px 0;
   height: 250px;
@@ -344,7 +370,7 @@ h3 {
   display: inline-block;
   width: 12px;
   height: 12px;
-  border: 2px solid var(--edge);
+  border: var(--border) solid var(--edge);
   border-radius: 2px;
   vertical-align: -1px;
   margin-right: 4px;
@@ -420,7 +446,7 @@ h3 {
   width: 100%;
   aspect-ratio: 2 / 3;
   object-fit: cover;
-  border: 2px solid var(--edge);
+  border: var(--border) solid var(--line);
   border-radius: 3px;
   background: var(--box);
 }
@@ -475,8 +501,8 @@ h3 {
   gap: 4px;
   text-align: left;
   padding: 8px;
-  border: 2px solid var(--edge);
-  border-radius: 6px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
   background: var(--card);
   color: var(--ink);
   font: 14px var(--font-body);
@@ -514,9 +540,9 @@ h3 {
   font-size: 14px;
 }
 .btn--warn {
-  background: #e0a400;
-  border-color: #e0a400;
-  color: #1b2230;
+  background: var(--era-golden);
+  border-color: var(--era-golden);
+  color: var(--era-ink);
 }
 
 .visually-hidden {
@@ -554,9 +580,9 @@ h3 {
   width: 100%;
   min-height: 44px;
   padding: 8px 12px;
-  border: 2px solid var(--edge);
-  border-radius: 6px;
-  background: var(--bg);
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
   color: var(--ink);
   font: 16px var(--font-body);
 }
@@ -567,7 +593,7 @@ h3 {
   max-width: 100%;
   margin: auto auto 0;
   padding: 20px 16px max(20px, env(safe-area-inset-bottom));
-  border: 2px solid var(--edge);
+  border: var(--border) solid var(--edge);
   border-bottom: 0;
   border-radius: 10px 10px 0 0;
   background: var(--bg);
@@ -589,8 +615,8 @@ h3 {
   margin-bottom: 10px;
   padding: 10px 14px;
   text-align: left;
-  border: 2px solid var(--edge);
-  border-radius: 6px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
   background: var(--card);
   color: var(--ink);
   font: 16px var(--font-body);
@@ -708,8 +734,8 @@ h3 {
   align-items: center;
   gap: 10px;
   padding: 6px 8px;
-  border: 2px solid var(--edge);
-  border-radius: 6px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
   background: var(--card);
   color: var(--ink);
 }
@@ -773,7 +799,7 @@ h3 {
   display: block;
   width: 100%;
   height: auto;
-  border: 2px solid var(--edge);
+  border: var(--border) solid var(--edge);
   border-radius: 4px;
   margin-bottom: 14px;
 }
@@ -797,9 +823,9 @@ h3 {
   width: 7.5em;
   min-height: 44px;
   padding: 6px 10px;
-  border: 2px solid var(--edge);
-  border-radius: 6px;
-  background: var(--bg);
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
   color: var(--ink);
   font: 18px var(--font-body);
   letter-spacing: 0.12em;
