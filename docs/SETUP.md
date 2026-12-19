@@ -1,0 +1,76 @@
+# Setting up Inkbin
+
+You do these steps once. They need your Supabase and GitHub accounts, so they
+can't be done from the code.
+
+## 1. Create the Supabase project
+
+1. At [supabase.com/dashboard](https://supabase.com/dashboard), create a new project (the free plan is fine).
+2. Open **SQL Editor**, paste the whole of
+   [`supabase/migrations/20261218000000_foundation.sql`](../supabase/migrations/20261218000000_foundation.sql),
+   and run it. (Or, with the Supabase CLI: `supabase link` then `supabase db push`.)
+3. Open **Authentication → Sign In / Providers** and turn off **Allow new users to sign up**.
+   Leave the Email provider on.
+
+## 2. Create the two accounts
+
+In **Authentication → Users → Add user → Create new user**, tick
+**Auto Confirm User**, and create:
+
+| Account | Email                                                      | Password                            |
+| ------- | ---------------------------------------------------------- | ----------------------------------- |
+| Owner   | your own email                                             | a strong password only you know     |
+| Demo    | an alias you control, such as `you+inkbin-demo@gmail.com` | a password you're happy to share    |
+
+Watch out for password managers: they can fill in their own generated
+password on this form, so the account ends up with a password you didn't
+type. If sign-in says the password doesn't match, set it in **SQL Editor**:
+
+```sql
+update auth.users
+set encrypted_password = crypt('the-password-you-want', gen_salt('bf'))
+where email = 'you@example.com';
+```
+
+Each new account automatically gets a settings row and an **Inbox** bin.
+Then mark the demo account as a demo, in **SQL Editor**:
+
+```sql
+update public.user_settings
+set account_type = 'demo'
+where user_id = (select id from auth.users where email = 'you+inkbin-demo@gmail.com');
+```
+
+## 3. Connect the web app
+
+In Supabase, **Project Settings → API** shows the **Project URL** and the
+**anon public** key. Both are safe to publish: row-level security keeps each
+account's data private.
+
+In GitHub, open the repo's **Settings → Secrets and variables → Actions →
+Variables** and add:
+
+- `SUPABASE_URL`: the Project URL
+- `SUPABASE_ANON_KEY`: the anon public key
+
+## 4. Turn on GitHub Pages
+
+1. GitHub Pages needs the repo to be **public** on a free GitHub plan
+   (**Settings → General → Danger Zone → Change visibility**).
+2. **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+3. Every push to `main` now builds and deploys to
+   `https://<your-github-name>.github.io/inkbin/`.
+4. In Supabase, **Authentication → URL Configuration**, set the **Site URL** to that address.
+
+On your phone, open the address and use **Share → Add to Home Screen** (iPhone)
+or **Install app** (Android) to install Inkbin.
+
+## Local development
+
+```sh
+npm install
+cp .env.example .env.local   # then fill in the two values
+npm run dev
+```
+
+`npm run icons` redraws the logo SVGs and PNG icons in `app/public/brand/`.

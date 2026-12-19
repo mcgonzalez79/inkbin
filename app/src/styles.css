@@ -1,0 +1,353 @@
+/* Inkbin visual style, ported from the prototype. See the build spec, "Visual style". */
+
+:root {
+  --bg: #e8ebe5;
+  --card: #f6f7f4;
+  --ink: #1b2230;
+  --mute: #4a5366;
+  --edge: #1b2230;
+  --line: #c3cabf;
+  --hot: #d6402e;
+  --box: #cbd1c8;
+  --bar: #5e86a6;
+  --tagline: #4a5262;
+
+  --era-golden: #d4b040;
+  --era-silver: #aeb8c2;
+  --era-bronze: #d09a62;
+  --era-modern: #8db89f;
+
+  --font-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --font-body: 'Atkinson Hyperlegible', system-ui, sans-serif;
+
+  color-scheme: light;
+}
+
+/* Dark theme: follows the phone unless the owner picks one in Settings. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #151a24;
+    --card: #1e2431;
+    --ink: #e8ebe5;
+    --mute: #a9b1c0;
+    --edge: #5b6781;
+    --line: #3a4357;
+    --hot: #ff7a66;
+    --box: #242b3a;
+    --bar: #8fb3cc;
+    --tagline: #b9bfca;
+    color-scheme: dark;
+  }
+}
+:root[data-theme='dark'] {
+  --bg: #151a24;
+  --card: #1e2431;
+  --ink: #e8ebe5;
+  --mute: #a9b1c0;
+  --edge: #5b6781;
+  --line: #3a4357;
+  --hot: #ff7a66;
+  --box: #242b3a;
+  --bar: #8fb3cc;
+  --tagline: #b9bfca;
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-text-size-adjust: 100%;
+}
+
+#app {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1;
+  margin: 0;
+}
+
+:focus-visible {
+  outline: 3px solid var(--hot);
+  outline-offset: 2px;
+}
+
+/* ---------- Brand lockups ---------- */
+
+.lockup {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.28em;
+  font-size: clamp(2.2rem, 10.5vw, 3.2rem);
+}
+.lockup img {
+  flex: none;
+  display: block;
+  height: 1.12em;
+  width: auto;
+}
+.lockup--large {
+  justify-content: center;
+  font-size: clamp(3rem, 16vw, 4.5rem);
+}
+.wordmark {
+  font-family: var(--font-display);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.025em;
+  line-height: 0.74;
+  font-size: 1em;
+  margin: 0;
+}
+.tagline {
+  display: block;
+  margin-top: 0.3em;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(0.6rem, 2.9vw, 0.78rem);
+  line-height: 1.1;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--tagline);
+}
+.lockup--large .tagline {
+  font-size: 0.22em;
+}
+/* On dark backgrounds the mark sits on its light app-icon tile. */
+.mark-dark {
+  display: none !important;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .mark-light {
+    display: none !important;
+  }
+  :root:not([data-theme='light']) .mark-dark {
+    display: block !important;
+  }
+}
+:root[data-theme='dark'] .mark-light {
+  display: none !important;
+}
+:root[data-theme='dark'] .mark-dark {
+  display: block !important;
+}
+
+/* ---------- Header ---------- */
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.header .count {
+  color: var(--mute);
+  margin: 16px 0 0;
+}
+.header-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.sticker {
+  display: inline-block;
+  background: var(--hot);
+  color: #fff;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.9rem;
+  text-align: center;
+  line-height: 1;
+  padding: 5px 14px 6px;
+  border-radius: 6px;
+  transform: rotate(-3deg);
+}
+.sticker small {
+  display: block;
+  margin-top: 3px;
+  font: 400 0.75rem var(--font-body);
+}
+@media (max-width: 420px) {
+  .sticker {
+    font-size: 1.6rem;
+    padding: 4px 10px 5px;
+  }
+}
+
+.demo-banner {
+  background: var(--hot);
+  color: #fff;
+  text-align: center;
+  font-weight: 700;
+  font-size: 14px;
+  padding: 4px 8px;
+  margin: calc(-1 * max(16px, env(safe-area-inset-top))) -16px 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .demo-banner {
+    color: var(--bg);
+  }
+}
+:root[data-theme='dark'] .demo-banner {
+  color: var(--bg);
+}
+
+/* ---------- Buttons, cards, forms ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 16px;
+  border: 2px solid var(--edge);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ink);
+  font: 700 16px var(--font-body);
+  cursor: pointer;
+}
+.btn--primary {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+.btn--block {
+  width: 100%;
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.card {
+  background: var(--card);
+  border: 2px solid var(--edge);
+  border-radius: 6px;
+  padding: 16px;
+}
+
+.field {
+  display: block;
+  margin-bottom: 14px;
+}
+.field span {
+  display: block;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.field input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 2px solid var(--edge);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px var(--font-body);
+}
+
+.error {
+  color: var(--hot);
+  font-weight: 700;
+  margin: 0 0 12px;
+}
+.muted {
+  color: var(--mute);
+}
+
+/* ---------- Sign-in ---------- */
+
+.signin {
+  min-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 32px;
+}
+.signin .card {
+  max-width: 420px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+/* ---------- Long box ---------- */
+
+.longbox {
+  background: var(--box);
+  border: 3px solid var(--edge);
+  border-radius: 4px;
+  padding: 16px 14px 0;
+  height: 250px;
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+}
+.longbox--empty {
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+}
+.longbox--empty p {
+  margin: 0;
+  max-width: 30ch;
+}
+
+.section {
+  margin-top: 20px;
+}
+.section h2 {
+  font-size: 28px;
+  margin-bottom: 10px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+  font-size: 14px;
+  color: var(--mute);
+}
+.legend i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--edge);
+  border-radius: 2px;
+  vertical-align: -1px;
+  margin-right: 4px;
+}
+
+.actions {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
