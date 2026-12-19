@@ -216,6 +216,29 @@ never waits on the network. Matches go straight into your inbox bin. Barcodes
 with several possible matches, or none, are saved for review with their barcode
 (the review screen comes in a later milestone).
 
+## 8. Core screens
+
+### Run the core screens migration
+
+In **SQL Editor**, paste the whole of
+[`supabase/migrations/20261221000000_core_screens.sql`](../supabase/migrations/20261221000000_core_screens.sql)
+and run it before merging the core screens pull request. It adds
+`user_manual_series`, which holds the collecting goal for series you typed by hand
+that no database knows. Everything else works without it, but setting a goal on
+such a series fails until it runs.
+
+### Try it
+
+- **Home** shows your long box: one spine per series, wider for more comics, colored
+  by era. Tap a spine, or a card under **All series**, to open the series.
+- **Series page**: choose **Full run** or **Just what I have**. The run map and the
+  issue grid show what you own and what's missing (dashed red). Tap a cover for its
+  issue card, then **Edit** to change it, or **Add my own photo**.
+- **Search** across series, run, issue, variant, publisher, year, genre, characters
+  and notes; **Filter and sort** narrows it down.
+- **Add comics → Add by hand**: type a series and an issue number, and the rest is
+  filled in from Metron or Comic Vine. Fields you typed are never replaced.
+
 ## Local development
 
 ```sh
@@ -224,4 +247,4 @@ cp .env.example .env.local   # then fill in the two values
 npm run dev
 ```
 
-`npm test` runs the app's unit tests (barcode parsing). `npm run icons` redraws the logo SVGs and PNG icons in `app/public/brand/`.
+`npm test` runs the app's unit tests (barcode parsing, and the collection model behind the core screens: missing issues, grouping, search). `npm run icons` redraws the logo SVGs and PNG icons in `app/public/brand/`.

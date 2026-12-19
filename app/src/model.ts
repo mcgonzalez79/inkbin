@@ -1,0 +1,586 @@
+// The collection as the core screens see it: copies turned into comics, comics grouped
+// into series, and what is missing from each. Pure functions, no network, so they can be
+// tested with `npm test`.
+
+export type YearSource = 'printed' | 'database' | 'owner' | 'unverified' | null;
+export type Goal = 'full_run' | 'just_what_i_have' | null;
+
+/** A copies row as loaded, with its issue and series when it matched a database. */
+export interface CopyRow {
+  id: number;
+  issue_id: number | null;
+  box_id: number | null;
+  photo_path: string | null;
+  photo_source: 'stock_cover' | 'own_photo' | null;
+  condition: string | null;
+  estimated_value: number | string | null;
+  year_source: YearSource;
+  year_guess: number | null;
+  needs_review: boolean;
+  found_in_database: boolean;
+  notes: string | null;
+  added_at: string;
+  manual_details: Record<string, unknown> | null;
+  issue: IssueRow | null;
+}
+
+export interface IssueRow {
+  id: number;
+  series_id: number;
+  issue_number: string;
+  cover_date: string | null;
+  year: number | null;
+  variant: string | null;
+  printing: number | null;
+  genres: string[] | null;
+  characters: string[] | null;
+  cover_image_url: string | null;
+  cover_path: string | null;
+  variant_art_missing: boolean | null;
+  series: SeriesRow;
+}
+
+export interface SeriesRow {
+  id: number;
+  title: string;
+  run: string | null;
+  publisher: string | null;
+  start_year: number | null;
+  end_year: number | null;
+  total_issues: number | null;
+}
+
+/** The fields a person can type in the edit sheet. Arrays are joined with ", " for the form. */
+export interface ComicFields {
+  series: string;
+  run: string;
+  issue: string;
+  publisher: string;
+  year: string;
+  cover_date: string;
+  variant: string;
+  genres: string;
+  characters: string;
+  condition: string;
+  value: string;
+  notes: string;
+}
+
+/** Fields that come from the database and can be overridden per copy (kept in manual_details). */
+export const DETAIL_KEYS = ['series', 'run', 'issue', 'publisher', 'year', 'cover_date', 'variant', 'genres', 'characters'] as const;
+export type DetailKey = (typeof DETAIL_KEYS)[number];
+
+export interface Comic {
+  id: number;
+  issueId: number | null;
+  seriesId: number | null;
+  boxId: number | null;
+  /** Grouping key: "s:<series id>" for database series, "m:<title>|<run>" for typed ones. */
+  key: string;
+  series: string;
+  run: string;
+  issue: string;
+  /** Whole issue number, or null for #½, #1.MU, annuals and the like. */
+  num: number | null;
+  publisher: string;
+  year: number | null;
+  yearSource: YearSource;
+  yearGuess: number | null;
+  coverDate: string;
+  variant: string;
+  genres: string[];
+  characters: string[];
+  condition: string;
+  value: number;
+  notes: string;
+  needsReview: boolean;
+  foundInDatabase: boolean;
+  addedAt: number;
+  /** Storage paths and URLs for the thumbnail. */
+  photoPath: string | null;
+  coverPath: string | null;
+  coverUrl: string | null;
+  ownPhoto: boolean;
+  variantArtMissing: boolean;
+  /** The database series, for run length. */
+  db: SeriesRow | null;
+  /** The issue's own values, before the owner's overrides. */
+  dbFields: Partial<Record<DetailKey, string>> | null;
+  /** What manual_details held, kept so a save does not lose barcode details. */
+  manual: Record<string, unknown>;
+}
+
+const str = (v: unknown) => (v === null || v === undefined ? '' : String(v).trim());
+const list = (v: unknown): string[] =>
+  Array.isArray(v)
+    ? v.map(str).filter(Boolean)
+    : str(v)
+        .split(/[,;]/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+
+export const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** Whole issue numbers only: "181", "#181", "0181". */
+export function issueNumber(issue: string): number | null {
+  const m = /^#?\s*(\d{1,5})$/.exec(issue.trim());
+  return m ? Number(m[1]) : null;
+}
+
+export const runLabel = (s: Pick<SeriesRow, 'run' | 'start_year'>) => (s.start_year ? String(s.start_year) : str(s.run));
+
+/** The database's values for the fields the owner can override. */
+export function issueFields(issue: IssueRow): Record<DetailKey, string> {
+  return {
+    series: issue.series.title,
+    run: runLabel(issue.series),
+    issue: issue.issue_number,
+    publisher: str(issue.series.publisher),
+    year: issue.year ? String(issue.year) : '',
+    cover_date: str(issue.cover_date),
+    variant: str(issue.variant),
+    genres: (issue.genres ?? []).join(', '),
+    characters: (issue.characters ?? []).join(', '),
+  };
+}
+
+export const manualKey = (series: string, run: string) => `${norm(series)}|${norm(run)}`;
+
+export function toComic(row: CopyRow): Comic {
+  const m = (row.manual_details ?? {}) as Record<string, unknown>;
+  const db = row.issue ? issueFields(row.issue) : null;
+  // A typed value wins over the database's. Barcode review rows keep the add-on's number as issue_number.
+  const pick = (k: DetailKey) => (str(m[k]) || (db ? db[k] : '') || (k === 'issue' ? str(m.issue_number) : ''));
+  const series = pick('series');
+  const run = pick('run');
+  const sameSeries = row.issue && !str(m.series) && !str(m.run);
+  const yearText = pick('year');
+  const year = /^\d{4}$/.test(yearText) ? Number(yearText) : null;
+  const issue = pick('issue');
+  return {
+    id: row.id,
+    issueId: row.issue_id,
+    seriesId: row.issue ? row.issue.series_id : null,
+    boxId: row.box_id,
+    key: sameSeries ? `s:${row.issue!.series_id}` : `m:${manualKey(series, run)}`,
+    series,
+    run,
+    issue,
+    num: issueNumber(issue),
+    publisher: pick('publisher'),
+    year,
+    yearSource: year ? row.year_source : null,
+    yearGuess: row.year_guess,
+    coverDate: pick('cover_date'),
+    variant: pick('variant'),
+    genres: list(str(m.genres) ? m.genres : row.issue?.genres),
+    characters: list(str(m.characters) ? m.characters : row.issue?.characters),
+    condition: str(row.condition),
+    value: Number(row.estimated_value) || 0,
+    notes: str(row.notes),
+    needsReview: row.needs_review,
+    foundInDatabase: row.found_in_database,
+    addedAt: Date.parse(row.added_at) || 0,
+    photoPath: row.photo_path,
+    coverPath: row.issue?.cover_path ?? null,
+    coverUrl: row.issue?.cover_image_url ?? null,
+    ownPhoto: row.photo_source === 'own_photo' && !!row.photo_path,
+    variantArtMissing: !!row.issue?.variant_art_missing,
+    db: row.issue ? row.issue.series : null,
+    dbFields: db,
+    manual: m,
+  };
+}
+
+// ---------------------------------------------------------------- years
+
+/** A year is verified when it was printed, came from a database match, or the owner entered it. */
+export const yearVerified = (c: Pick<Comic, 'year' | 'yearSource'>) =>
+  !!c.year && (c.yearSource === 'printed' || c.yearSource === 'database' || c.yearSource === 'owner');
+
+export function yearNote(c: Pick<Comic, 'year' | 'yearSource' | 'yearGuess'>): string {
+  if (yearVerified(c)) {
+    return c.yearSource === 'printed'
+      ? 'Year read from a printed date.'
+      : c.yearSource === 'database'
+        ? 'Year from the comic database.'
+        : 'Year entered by you.';
+  }
+  const guess = c.yearGuess ?? c.year;
+  return guess ? `Year not verified. Claude\u2019s guess: ${guess}.` : 'No year yet.';
+}
+
+// ---------------------------------------------------------------- series
+
+export type Era = 'golden' | 'silver' | 'bronze' | 'modern';
+export const eraOf = (year: number | null): Era =>
+  !year ? 'modern' : year < 1956 ? 'golden' : year < 1970 ? 'silver' : year < 1985 ? 'bronze' : 'modern';
+
+export interface GoalRow {
+  collecting_goal: Goal;
+  issue_count_override: number | null;
+}
+
+export interface Series {
+  key: string;
+  seriesId: number | null;
+  name: string;
+  title: string;
+  run: string;
+  publisher: string;
+  comics: Comic[];
+  /** Whole issue numbers owned, ascending. */
+  owned: number[];
+  goal: Goal;
+  /** Has a goal row at all (even one saying "not set"). */
+  goalAsked: boolean;
+  /** Issues in the full run: the owner's count, else the database's. 0 = unknown. */
+  total: number;
+  dbTotal: number;
+  missing: Array<[number, number]>;
+  missingCount: number;
+  /** Lowest to highest issue the missing count spans (0 when not counted). */
+  span: number;
+  lo: number;
+  hi: number;
+  value: number;
+  reviewCount: number;
+  yearsToCheck: number;
+  firstYear: number;
+  lastYear: number;
+  era: Era;
+  addedAt: number;
+  cover: Comic | null;
+}
+
+export const seriesName = (title: string, run: string) => (title ? `${title}${run ? ` (${run})` : ''}` : 'Unidentified');
+
+/** Gaps between owned issues, from lo to hi inclusive. */
+export function gaps(owned: number[], lo: number, hi: number): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  if (hi < lo) return out;
+  let prev = lo - 1;
+  for (const n of owned) {
+    if (n < lo || n > hi) continue;
+    if (n - prev > 1) out.push([prev + 1, n - 1]);
+    prev = n;
+  }
+  if (hi > prev) out.push([prev + 1, hi]);
+  return out;
+}
+
+/**
+ * Missing issues, computed from the collecting goal (build spec, "Data model"):
+ * full run: #1 (or the lowest owned) to the run's last issue, or the highest owned if unknown;
+ * just what I have: nothing; no goal yet: only gaps between the lowest and highest owned.
+ */
+export function missingFor(owned: number[], goal: Goal, total: number) {
+  if (goal === 'just_what_i_have' || (!owned.length && goal !== 'full_run')) {
+    return { missing: [] as Array<[number, number]>, lo: 0, hi: 0, span: 0, count: 0 };
+  }
+  let lo = owned[0];
+  let hi = owned[owned.length - 1];
+  if (goal === 'full_run') {
+    lo = owned.length ? Math.min(1, owned[0]) : 1;
+    hi = Math.max(total, owned.length ? hi : 0);
+  }
+  const missing = gaps(owned, lo, hi);
+  const count = missing.reduce((s, [a, b]) => s + b - a + 1, 0);
+  return { missing, lo, hi, span: hi >= lo && hi > 0 ? hi - lo + 1 : 0, count };
+}
+
+/**
+ * Groups comics into series. Typed comics join a database series with the same title and
+ * run (or the same title, when they have no run and only one run of that title is owned).
+ */
+export function groupSeries(
+  comics: Comic[],
+  goals: Map<string, GoalRow>,
+): Series[] {
+  const groups = new Map<string, Comic[]>();
+  const dbByName = new Map<string, string>();
+  const dbByTitle = new Map<string, string[]>();
+  for (const c of comics) {
+    if (!c.key.startsWith('s:')) continue;
+    dbByName.set(manualKey(c.series, c.run), c.key);
+    const t = norm(c.series);
+    const keys = dbByTitle.get(t) ?? [];
+    if (!keys.includes(c.key)) keys.push(c.key);
+    dbByTitle.set(t, keys);
+  }
+  for (const c of comics) {
+    let key = c.key;
+    if (key.startsWith('m:') && c.series) {
+      const exact = dbByName.get(manualKey(c.series, c.run));
+      const byTitle = dbByTitle.get(norm(c.series));
+      if (exact) key = exact;
+      else if (!c.run && byTitle?.length === 1) key = byTitle[0];
+    }
+    if (!c.series && !c.issueId) key = 'm:|';
+    const g = groups.get(key) ?? [];
+    g.push(c);
+    groups.set(key, g);
+  }
+
+  return [...groups].map(([key, list]) => {
+    const db = list.find((c) => c.db)?.db ?? null;
+    const first = list.find((c) => c.key === key) ?? list[0];
+    const title = db ? db.title : first.series;
+    const run = db ? runLabel(db) : first.run;
+    const g = goals.get(key);
+    const goal = g?.collecting_goal ?? null;
+    const dbTotal = db?.total_issues ?? 0;
+    const total = g?.issue_count_override ?? dbTotal;
+    const owned = [...new Set(list.map((c) => c.num).filter((n): n is number => n !== null))].sort((a, b) => a - b);
+    const m = missingFor(owned, goal, total);
+    const years = list.filter(yearVerified).map((c) => c.year!);
+    const guesses = list.map((c) => c.yearGuess ?? c.year).filter((y): y is number => !!y);
+    const pubs = new Map<string, number>();
+    for (const c of list) if (c.publisher) pubs.set(c.publisher, (pubs.get(c.publisher) ?? 0) + 1);
+    const sorted = [...list].sort(byIssue);
+    return {
+      key,
+      seriesId: db?.id ?? null,
+      name: key === 'm:|' ? 'Unidentified' : seriesName(title, run),
+      title,
+      run,
+      publisher: db?.publisher || [...pubs].sort((a, b) => b[1] - a[1])[0]?.[0] || '',
+      comics: sorted,
+      owned,
+      goal,
+      goalAsked: !!g,
+      total,
+      dbTotal,
+      missing: m.missing,
+      missingCount: m.count,
+      span: m.span,
+      lo: m.lo,
+      hi: m.hi,
+      value: list.reduce((s, c) => s + c.value, 0),
+      reviewCount: list.filter((c) => c.needsReview).length,
+      yearsToCheck: list.filter((c) => !yearVerified(c)).length,
+      firstYear: years.length ? Math.min(...years) : 0,
+      lastYear: years.length ? Math.max(...years) : 0,
+      era: eraOf(years.length ? Math.min(...years) : guesses.length ? Math.min(...guesses) : null),
+      addedAt: Math.max(...list.map((c) => c.addedAt)),
+      cover: sorted.find((c) => c.photoPath || c.coverPath || c.coverUrl) ?? null,
+    };
+  });
+}
+
+export const byIssue = (a: Comic, b: Comic) =>
+  (a.num ?? 1e9) - (b.num ?? 1e9) || a.issue.localeCompare(b.issue) || a.variant.localeCompare(b.variant) || a.id - b.id;
+
+export const seriesYears = (s: Pick<Series, 'firstYear' | 'lastYear'>) =>
+  s.firstYear ? (s.lastYear && s.lastYear !== s.firstYear ? `${s.firstYear}\u2013${s.lastYear}` : String(s.firstYear)) : '';
+
+export const rangeText = (r: Array<[number, number]>) => r.map(([a, b]) => (a === b ? `#${a}` : `#${a}\u2013${b}`)).join(', ');
+
+// ---------------------------------------------------------------- the issue grid
+
+export type GridCell = { kind: 'comic'; comic: Comic } | { kind: 'missing'; from: number; to: number };
+
+/** Owned issues in order with missing ones between; gaps longer than 13 issues collapse into one cell. */
+export function issueGrid(s: Series): GridCell[] {
+  const parts: Array<[number, GridCell]> = [];
+  for (const c of s.comics) if (c.num !== null) parts.push([c.num, { kind: 'comic', comic: c }]);
+  for (const [a, b] of s.missing) {
+    if (b - a + 1 <= 13) for (let n = a; n <= b; n++) parts.push([n, { kind: 'missing', from: n, to: n }]);
+    else parts.push([a, { kind: 'missing', from: a, to: b }]);
+  }
+  parts.sort((x, y) => x[0] - y[0]);
+  const cells = parts.map((p) => p[1]);
+  for (const c of s.comics) if (c.num === null) cells.push({ kind: 'comic', comic: c });
+  return cells;
+}
+
+/** The run map: 1 to the end of the run (or the highest owned), up to 600 issues. Null when not drawn. */
+export function runMap(s: Series): { end: number; owned: Set<number>; faded: boolean } | null {
+  if (s.goal === 'just_what_i_have' || !s.owned.length) return null;
+  const end = Math.max(s.goal === 'full_run' ? s.total : 0, s.owned[s.owned.length - 1]);
+  if (end < 2 || end > 600) return null;
+  return { end, owned: new Set(s.owned), faded: s.goal !== 'full_run' };
+}
+
+// ---------------------------------------------------------------- search, filter, sort
+
+export const decadeOf = (c: Pick<Comic, 'year' | 'yearGuess'>) => {
+  const y = c.year ?? c.yearGuess;
+  return y ? `${Math.floor(y / 10) * 10}s` : '';
+};
+
+export interface Filters {
+  genre: string;
+  publisher: string;
+  character: string;
+  condition: string;
+  decade: string;
+  review: boolean;
+  years: boolean;
+}
+export const NO_FILTERS: Filters = { genre: '', publisher: '', character: '', condition: '', decade: '', review: false, years: false };
+export const filtersActive = (f: Filters) => Object.values(f).some(Boolean);
+
+export const FILTER_FIELDS: Array<[keyof Filters & string, string, (c: Comic) => string[]]> = [
+  ['genre', 'Genre', (c) => c.genres],
+  ['publisher', 'Publisher', (c) => (c.publisher ? [c.publisher] : [])],
+  ['character', 'Character', (c) => c.characters],
+  ['condition', 'Condition', (c) => (c.condition ? [c.condition] : [])],
+  ['decade', 'Decade', (c) => (decadeOf(c) ? [decadeOf(c)] : [])],
+];
+
+export const searchTokens = (q: string) => q.toLowerCase().replace(/#/g, ' ').split(/\s+/).filter(Boolean);
+
+const haystack = (c: Comic) =>
+  [c.series, c.run, c.issue, c.variant, c.publisher, c.year ?? '', c.genres.join(' '), c.characters.join(' '), c.notes]
+    .join(' ')
+    .toLowerCase();
+
+/** Every token must appear. A number only matches a whole number, so 15 does not match 150. */
+export function matches(c: Comic, tokens: string[], f: Filters): boolean {
+  if (tokens.length) {
+    const h = haystack(c);
+    const words = h.split(/[^a-z0-9]+/);
+    for (const t of tokens) {
+      if (/^\d+$/.test(t) ? !words.some((w) => w === t || (/^\d+$/.test(w) && Number(w) === Number(t))) : !h.includes(t)) {
+        return false;
+      }
+    }
+  }
+  for (const [k, , get] of FILTER_FIELDS) {
+    const want = f[k] as string;
+    if (want && !get(c).some((v) => norm(v) === want)) return false;
+  }
+  if (f.review && !c.needsReview) return false;
+  if (f.years && yearVerified(c)) return false;
+  return true;
+}
+
+/** Choices for each filter, with counts: [value key, label, count]. */
+export function filterOptions(comics: Comic[]) {
+  const out = {} as Record<string, Array<[string, string, number]>>;
+  for (const [k, , get] of FILTER_FIELDS) {
+    const seen = new Map<string, [string, number]>();
+    for (const c of comics) {
+      for (const v of get(c)) {
+        const key = norm(v);
+        const o = seen.get(key) ?? [v, 0];
+        o[1]++;
+        seen.set(key, o);
+      }
+    }
+    out[k] = [...seen]
+      .map(([key, [label, n]]) => [key, label, n] as [string, string, number])
+      .sort((a, b) => (k === 'decade' ? a[0].localeCompare(b[0]) : a[1].localeCompare(b[1])));
+  }
+  return out;
+}
+
+export type SortKey = 'name' | 'value' | 'missing' | 'added' | 'yearup' | 'yeardown';
+export const SORTS: Array<[SortKey, string]> = [
+  ['name', 'Name (A to Z)'],
+  ['value', 'Value, high to low'],
+  ['missing', 'Most missing issues'],
+  ['added', 'Recently added'],
+  ['yearup', 'Year, oldest first'],
+  ['yeardown', 'Year, newest first'],
+];
+
+const byName = (a: Series, b: Series) =>
+  (a.key === 'm:|' ? 1 : 0) - (b.key === 'm:|' ? 1 : 0) || a.title.localeCompare(b.title) || a.run.localeCompare(b.run);
+
+export function sortSeries(list: Series[], sort: SortKey): Series[] {
+  const f: Record<SortKey, (a: Series, b: Series) => number> = {
+    name: byName,
+    value: (a, b) => b.value - a.value || byName(a, b),
+    missing: (a, b) => b.missingCount - a.missingCount || byName(a, b),
+    added: (a, b) => b.addedAt - a.addedAt || byName(a, b),
+    yearup: (a, b) => (a.firstYear || 9999) - (b.firstYear || 9999) || byName(a, b),
+    yeardown: (a, b) => (b.lastYear || 0) - (a.lastYear || 0) || byName(a, b),
+  };
+  return [...list].sort(f[sort]);
+}
+
+const comicByName = (a: Comic, b: Comic) =>
+  (a.series || '~').localeCompare(b.series || '~') || a.run.localeCompare(b.run) || byIssue(a, b);
+
+export function sortComics(list: Comic[], sort: SortKey): Comic[] {
+  const f: Record<SortKey, (a: Comic, b: Comic) => number> = {
+    name: comicByName,
+    value: (a, b) => b.value - a.value || comicByName(a, b),
+    missing: comicByName,
+    added: (a, b) => b.addedAt - a.addedAt || comicByName(a, b),
+    yearup: (a, b) => (a.year ?? 9999) - (b.year ?? 9999) || comicByName(a, b),
+    yeardown: (a, b) => (b.year ?? 0) - (a.year ?? 0) || comicByName(a, b),
+  };
+  return [...list].sort(f[sort]);
+}
+
+// ---------------------------------------------------------------- saving
+
+/** The edit form's starting values for a comic. */
+export function formFields(c: Comic | null): ComicFields {
+  return {
+    series: c?.series ?? '',
+    run: c?.run ?? '',
+    issue: c?.issue ?? '',
+    publisher: c?.publisher ?? '',
+    year: c?.year ? String(c.year) : '',
+    cover_date: c?.coverDate ?? '',
+    variant: c?.variant ?? '',
+    genres: c?.genres.join(', ') ?? '',
+    characters: c?.characters.join(', ') ?? '',
+    condition: c?.condition ?? '',
+    value: c?.value ? String(c.value) : '',
+    notes: c?.notes ?? '',
+  };
+}
+
+const same = (k: DetailKey, a: string, b: string) =>
+  k === 'genres' || k === 'characters' ? list(a).map(norm).join('|') === list(b).map(norm).join('|') : norm(a) === norm(b);
+
+/**
+ * What to keep in manual_details. Linked to a database issue: only the fields the owner typed
+ * that differ from the database. Not linked: everything typed. Barcode details are kept.
+ */
+export function manualDetails(
+  f: ComicFields,
+  db: Partial<Record<DetailKey, string>> | null,
+  previous: Record<string, unknown>,
+): Record<string, unknown> | null {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(previous)) if (!(DETAIL_KEYS as readonly string[]).includes(k)) out[k] = v;
+  for (const k of DETAIL_KEYS) {
+    const v = f[k].trim();
+    if (!v) continue;
+    if (db && same(k, v, db[k] ?? '')) continue;
+    out[k] = k === 'genres' || k === 'characters' ? list(v) : v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Where the year came from after a save. */
+export function nextYearSource(
+  f: Pick<ComicFields, 'year'>,
+  before: Pick<Comic, 'year' | 'yearSource'> | null,
+  dbYear: string,
+  checked: boolean,
+): YearSource {
+  const y = f.year.trim();
+  if (!/^\d{4}$/.test(y)) return null;
+  const year = Number(y);
+  const kept = before?.year === year ? before.yearSource : null;
+  if (kept === 'printed') return 'printed';
+  if (y === dbYear) return 'database';
+  if (!before || before.year !== year || checked) return 'owner';
+  return kept ?? 'unverified';
+}
+
+/** "12.50", "$1,200" → number; blank → null. */
+export function parseValue(v: string): number | null {
+  const n = Number(v.replace(/[^\d.]/g, ''));
+  return v.trim() && Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
+
+export const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;

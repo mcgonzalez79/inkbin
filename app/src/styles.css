@@ -858,3 +858,446 @@ a {
 .photo-found .addon-entry {
   margin-left: 4.2em;
 }
+
+/* ---------- Core screens (milestone 4) ---------- */
+
+.small {
+  font-size: 14px;
+}
+.home-link {
+  color: inherit;
+  text-decoration: none;
+}
+.btn--big {
+  min-height: 52px;
+  font: 800 italic 22px var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.btn--danger {
+  border-color: var(--hot);
+  color: var(--hot);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 0;
+}
+
+/* Spines standing in the long box. */
+.spine {
+  flex: none;
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 30px 0 0;
+  border: var(--border) solid var(--edge);
+  border-bottom: 0;
+  border-radius: 3px 3px 0 0;
+  color: var(--era-ink);
+  font: 800 italic 1.2rem/1 var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  cursor: pointer;
+  scroll-snap-align: start;
+}
+.spine span {
+  writing-mode: vertical-rl;
+  white-space: nowrap;
+}
+.spine i {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  margin-left: -7px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--hot);
+  border: 2px solid var(--era-ink);
+}
+
+/* Search, filter and sort. */
+.search {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 16px var(--font-body);
+}
+.search-bar .more {
+  margin: 4px 0 0;
+}
+.filters select,
+.filter-grid select {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 15px var(--font-body);
+}
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.filter-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  margin-top: 6px;
+}
+.result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.result-head p {
+  margin: 0;
+}
+
+/* Series cards and comic rows. */
+.item {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  text-align: left;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 16px var(--font-body);
+  cursor: pointer;
+}
+.item strong {
+  display: block;
+}
+.item .val {
+  font: 800 italic 1.25rem var(--font-display);
+}
+.thumb {
+  width: 44px;
+  height: 66px;
+  object-fit: cover;
+  border: var(--border) solid var(--line);
+  border-radius: 3px;
+  background: var(--box);
+}
+.thumb--none,
+.slot-img.thumb--none {
+  display: grid;
+  place-items: center;
+  color: var(--mute);
+  font-weight: 700;
+}
+.bar {
+  height: 6px;
+  margin-top: 6px;
+  background: var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--hot);
+}
+.bar i.full {
+  background: var(--ok);
+}
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 12px 0;
+}
+.pager span {
+  color: var(--mute);
+}
+
+/* Series page. */
+.pulled {
+  position: relative;
+  margin: 16px 0 12px;
+  padding: 16px 16px 18px;
+  border: 2.5px solid var(--edge);
+  border-radius: var(--radius) var(--radius) 0 0;
+  color: var(--era-ink);
+}
+.pulled h2 {
+  font-size: 2.4rem;
+  padding-right: 90px;
+}
+.pulled p {
+  margin: 8px 0 0;
+}
+.pulled .sticker {
+  position: absolute;
+  top: -14px;
+  right: 12px;
+  transform: rotate(3deg);
+  font-size: 1.6rem;
+  padding: 4px 12px 5px;
+}
+.goal-q {
+  margin: 14px 0 6px;
+  font-weight: 700;
+}
+.seg {
+  display: flex;
+  margin-bottom: 12px;
+}
+.seg .btn {
+  border-radius: 0;
+  margin-left: calc(-1 * var(--border));
+}
+.seg .btn:first-child {
+  border-radius: var(--radius) 0 0 var(--radius);
+  margin-left: 0;
+}
+.seg .btn:last-child {
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+.seg .btn[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+.field small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+}
+.missing-line {
+  font-weight: 700;
+}
+.rmap {
+  display: grid;
+  grid-template-columns: auto repeat(10, minmax(0, 1fr));
+  gap: 3px;
+  max-width: 380px;
+  align-items: center;
+  margin: 8px 0 4px;
+}
+.rmap .rl {
+  font-size: 0.72rem;
+  color: var(--mute);
+  padding-right: 6px;
+  text-align: right;
+  white-space: nowrap;
+}
+.mk {
+  aspect-ratio: 1;
+  min-height: 14px;
+  border: 1.5px solid var(--edge);
+  border-radius: 2px;
+  background: var(--era);
+}
+.mk.miss {
+  border: 1.5px dashed var(--hot);
+  background: transparent;
+}
+.mk.off {
+  opacity: 0.45;
+}
+.mk.none {
+  border: 0;
+  background: none;
+}
+.rkey {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 4px 0 10px;
+  font-size: 0.82rem;
+  color: var(--mute);
+}
+.rkey b {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  border: 1.5px solid var(--edge);
+  background: var(--era);
+}
+.rkey b.m {
+  border: 1.5px dashed var(--hot);
+  background: none;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+.slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  padding: 0;
+  overflow: hidden;
+  border: var(--border) solid var(--line);
+  border-radius: 3px;
+  background: var(--box);
+  color: var(--ink);
+  font: 1.5rem var(--font-body);
+  cursor: pointer;
+}
+.slot .slot-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.slot span {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  padding: 1px 7px;
+  background: var(--card);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.slot.gap {
+  border: 2px dashed var(--hot);
+  background: none;
+  color: var(--hot);
+  font: 800 italic 1.3rem var(--font-display);
+  cursor: default;
+  border-radius: var(--radius);
+}
+.cap {
+  margin-top: 4px;
+  font-size: 0.8rem;
+  line-height: 1.25;
+  color: var(--mute);
+  overflow-wrap: anywhere;
+}
+
+/* Issue card and edit sheet. */
+.sheet--tall {
+  max-height: 92vh;
+  overflow: auto;
+}
+.card-top {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 14px;
+  align-items: start;
+}
+.card-top h2 {
+  font-size: 30px;
+  margin-bottom: 8px;
+}
+.card-cover p {
+  margin: 4px 0 0;
+}
+.note {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-left: 0;
+  background: var(--box);
+  border-radius: var(--radius);
+  font-size: 14px;
+}
+.vrows {
+  margin-top: 12px;
+}
+.vrow {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-top: var(--border) solid var(--line);
+}
+.vrow > span:first-child {
+  flex: none;
+  color: var(--mute);
+}
+.vrow > span:last-child {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.vrow small {
+  display: block;
+  color: var(--mute);
+  font-size: 13px;
+}
+.edit-form h2 {
+  font-size: 30px;
+  margin-bottom: 8px;
+}
+.edit-top {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 14px;
+}
+.edit-lookup p {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+.lookup-area .choices {
+  margin-top: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+}
+.lookup-area {
+  margin: -4px 0 14px;
+}
+.lookup-area:empty {
+  display: none;
+}
+.lookup-area p {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+.field textarea {
+  width: 100%;
+  padding: 8px 12px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 16px var(--font-body);
+}
+.hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: -8px 0 14px;
+  padding: 4px 4px 4px 10px;
+  border: var(--border) dashed var(--accent);
+  border-radius: var(--radius);
+  font-size: 14px;
+  color: var(--accent);
+}
+.year-check {
+  margin: -6px 0 12px;
+}
+.year-check p {
+  margin: 0 0 2px;
+}
+.back {
+  margin-top: 16px;
+}
+input[type='checkbox'] {
+  accent-color: var(--hot);
+}
