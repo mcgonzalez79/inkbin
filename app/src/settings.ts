@@ -282,7 +282,7 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
   }
 
   return [
-    h('button', { class: 'btn back', type: 'button', onclick: () => (location.hash = returnTo) }, '\u2715 Close settings'),
+    h('button', { class: 'btn back', type: 'button', onclick: () => (location.hash = returnTo) }, 'Close settings'),
     h(
       'section',
       { class: 'settings' },
