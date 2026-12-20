@@ -316,6 +316,13 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
         h('a', { href: 'https://comicvine.gamespot.com/', target: '_blank', rel: 'noopener' }, 'Comic Vine'),
         '.',
       ),
+      h('p', { class: 'muted small' }, buildLine()),
     ),
   ];
+}
+
+/** "Version 0.1.0 · build abc1234 · Dec 19, 2026", for the About section. */
+function buildLine(): string {
+  const built = new Date(__APP_BUILT__).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  return [`Version ${__APP_VERSION__}`, __APP_COMMIT__ && `build ${__APP_COMMIT__}`, built].filter(Boolean).join(' \u00b7 ');
 }
