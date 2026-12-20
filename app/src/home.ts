@@ -9,6 +9,8 @@ import { confirmAllReviews, loadInboxSeen, loadLibrary, saveInboxSeen, setFeatur
 import { goalSheet, startReview } from './review';
 import { settingsOpenedFrom } from './settings';
 import { changeRun, sortIntoRuns } from './runs';
+import { duplicatesPage, enterValues, statsPage, wantedPage, type StatsHooks } from './stats';
+import { unvalued } from './tally';
 import { checkYears } from './years';
 import {
   filterOptions,
@@ -87,10 +89,17 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     redraw: () => void draw(),
     openComic: (c) => void showComic(c, ctx),
   };
+  const statsHooks: StatsHooks = {
+    openComic: (c) => void showComic(c, ctx),
+    openSeries: (s) => openSeries(s),
+    openYears: (list) => void openYears(list),
+    changed: () => reload(),
+  };
 
   const route = () => {
-    const none = { series: null as string | null, settings: false, boxes: false, shelf: false, box: null as number | null };
+    const none = { series: null as string | null, settings: false, boxes: false, shelf: false, box: null as number | null, page: '' };
     if (location.hash === '#/settings') return { ...none, settings: true };
+    if (['#/stats', '#/wanted', '#/duplicates'].includes(location.hash)) return { ...none, page: location.hash.slice(2) };
     if (location.hash === '#/boxes') return { ...none, boxes: true };
     if (location.hash === '#/shelf') return { ...none, shelf: true };
     const b = /^#\/box\/(\d+)$/.exec(location.hash);
@@ -130,6 +139,12 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     if (r.box !== null) await signBox(lib, r.box);
     const body = r.settings
       ? hooks.settings(lib, reload)
+      : r.page === 'stats'
+        ? statsPage(lib, statsHooks)
+      : r.page === 'wanted'
+        ? wantedPage(lib, statsHooks)
+      : r.page === 'duplicates'
+        ? await duplicatesPage(lib, statsHooks)
       : r.boxes
         ? boxesPage(lib, boxHooks)
         : r.shelf
@@ -733,6 +748,16 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     if (named) {
       buttons.push(
         h('button', { class: 'btn btn--small', type: 'button', onclick: () => void changeRun({ series: s, all, changed: reload, done: () => followMoved(s) }) }, 'Change run'),
+      );
+    }
+    if (named) {
+      const blank = unvalued(s).length;
+      buttons.push(
+        h(
+          'button',
+          { class: 'btn btn--small', type: 'button', onclick: () => void enterValues({ series: [s], all: true, changed: reload }) },
+          blank === s.comics.length ? 'Enter values' : blank ? `Enter values (${blank} blank)` : 'Edit values',
+        ),
       );
     }
     if (s.yearsToCheck) {

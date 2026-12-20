@@ -255,17 +255,18 @@ async function home(session: Session, next?: HomeAction) {
           h(
             'div',
             { class: 'header-side' },
-            h('div', { class: 'sticker' }, money(total), h('small', {}, 'estimated value')),
+            h('a', { class: 'sticker', href: '#/stats', 'aria-label': `${money(total)} estimated value. Open stats` }, money(total), h('small', {}, 'estimated value')),
             h(
               'div',
               { class: 'header-links' },
+              h('a', { class: 'btn btn--small', href: '#/stats' }, 'Stats'),
               h('a', { class: 'btn btn--small', href: '#/boxes' }, 'Boxes'),
               h('a', { class: 'btn btn--small', href: '#/settings' }, 'Settings'),
             ),
           ),
         ),
-        // Settings is about the account, not the comics: no Add comics there.
-        location.hash === '#/settings'
+        // Settings is about the account, and stats are a report: no Add comics there.
+        ['#/settings', '#/stats', '#/wanted', '#/duplicates'].includes(location.hash)
           ? ''
           : h(
               'div',

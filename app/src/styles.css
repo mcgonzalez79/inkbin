@@ -1698,3 +1698,159 @@ a.btn {
   flex-wrap: wrap;
   gap: 12px;
 }
+
+/* ---------------------------------------------------------------- milestone 8: stats, wanted list, duplicates, values */
+
+a.sticker {
+  text-decoration: none;
+}
+.header-links {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.header-links .btn--small {
+  padding: 4px 8px;
+}
+.linkish {
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  text-align: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.linkish small {
+  display: block;
+  color: var(--mute);
+  font-weight: 400;
+  text-decoration: none;
+}
+.vrow .linkish {
+  text-align: right;
+  /* Keep a 44 px tap target without making the row taller than its neighbours. */
+  padding: 6px 0;
+  margin: -6px 0;
+}
+.stats-head {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin: 14px 0 6px;
+}
+.stats-head p {
+  margin: 0 0 8px;
+}
+.sticker--big {
+  flex: none;
+  font-size: 2.4rem;
+  padding: 8px 16px 9px;
+}
+.stats-rows .vrow > span:first-child {
+  padding-top: 1px;
+}
+.charts {
+  display: grid;
+  gap: 22px;
+}
+@media (min-width: 720px) {
+  .charts {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.chart {
+  margin: 0;
+}
+.chart figcaption {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-style: italic;
+  text-transform: uppercase;
+  font-size: 1.15rem;
+  letter-spacing: 0.01em;
+  margin-bottom: 6px;
+}
+.hbars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'label value' 'track track';
+  align-items: baseline;
+  gap: 3px 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 0;
+  background: none;
+  border: 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+}
+button.hbar {
+  cursor: pointer;
+  border-radius: var(--radius);
+}
+button.hbar:hover .hbar-label {
+  text-decoration: underline;
+}
+.hbar-label {
+  grid-area: label;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hbar-track {
+  grid-area: track;
+  height: 12px;
+}
+.hbar-track i {
+  display: block;
+  height: 100%;
+  background: var(--bar);
+  border-radius: 0 4px 4px 0;
+}
+button.hbar:hover .hbar-track i {
+  filter: brightness(1.12);
+}
+.hbar-value {
+  grid-area: value;
+  min-width: 3ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+}
+.wanted-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-top: var(--border) solid var(--line);
+}
+.wanted-row .missing-line {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--hot);
+}
+.dupe {
+  cursor: default;
+}
+.dupe-copies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.value-row {
+  grid-template-columns: 40px 1fr 6.5em;
+}
