@@ -7,6 +7,7 @@ import { comicTitle, editComic, showComic, thumb, type ComicContext } from './co
 import { h } from './dom';
 import { confirmAllReviews, loadInboxSeen, loadLibrary, saveInboxSeen, setFeatured, setGoal, setGoals, signComics, type Library } from './library';
 import { goalSheet, startReview } from './review';
+import { settingsOpenedFrom } from './settings';
 import { changeRun, sortIntoRuns } from './runs';
 import { checkYears } from './years';
 import {
@@ -818,8 +819,11 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   }
 
   let filtersOpen = false;
+  let lastHash = location.hash;
   const onHash = () => {
     if (!root.isConnected) return window.removeEventListener('hashchange', onHash);
+    if (location.hash === '#/settings') settingsOpenedFrom(lastHash);
+    lastHash = location.hash;
     void draw();
   };
   window.addEventListener('hashchange', onHash);

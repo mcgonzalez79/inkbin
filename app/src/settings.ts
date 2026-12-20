@@ -169,6 +169,12 @@ async function restore(backup: Backup, userId: string, progress: (text: string) 
 let lastStatus = { text: '', error: false };
 let statusEl: HTMLElement | null = null;
 
+/** Where Close settings goes: the page Settings was opened from, else home. */
+let returnTo = '#/';
+export function settingsOpenedFrom(hash: string) {
+  returnTo = hash && hash !== '#/settings' ? hash : '#/';
+}
+
 export function settingsPage(o: SettingsOptions): Array<Node | string> {
   const status = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
   statusEl = status;
@@ -276,7 +282,7 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
   }
 
   return [
-    h('button', { class: 'btn back', type: 'button', onclick: () => (location.hash = '#/') }, '\u2190 Back to the box'),
+    h('button', { class: 'btn back', type: 'button', onclick: () => (location.hash = returnTo) }, '\u2715 Close settings'),
     h(
       'section',
       { class: 'settings' },
