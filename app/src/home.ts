@@ -416,7 +416,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     const label = spineLabels(lib.series);
     const rows = shelfRows(lib.boxes, sortSeries(lib.series, 'name'));
     return [
-      h('a', { class: 'btn back', href: '#/' }, '\u2190 Home'),
+      h('a', { class: 'btn back', href: '#/' }, '\u2190 All series'),
       h(
         'section',
         { class: 'section' },

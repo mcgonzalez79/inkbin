@@ -37,7 +37,7 @@ const go = (hash: string) => {
   window.scrollTo(0, 0);
 };
 
-const back = (label = '\u2190 Home', hash = '#/') => h('a', { class: 'btn back', href: hash }, label);
+const back = (label = '\u2190 All series', hash = '#/') => h('a', { class: 'btn back', href: hash }, label);
 
 // ---------------------------------------------------------------- stats
 
