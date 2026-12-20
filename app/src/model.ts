@@ -222,6 +222,8 @@ export const eraOf = (year: number | null): Era =>
 export interface GoalRow {
   collecting_goal: Goal;
   issue_count_override: number | null;
+  /** Shown in the home screen's long box (milestone 7 follow-up). */
+  featured?: boolean;
 }
 
 export interface Series {
@@ -237,6 +239,8 @@ export interface Series {
   goal: Goal;
   /** Has a goal row at all (even one saying "not set"). */
   goalAsked: boolean;
+  /** The owner chose to show it in the home screen's long box. */
+  featured: boolean;
   /** Issues in the full run: the owner's count, else the database's. 0 = unknown. */
   total: number;
   dbTotal: number;
@@ -354,6 +358,7 @@ export function groupSeries(
       owned,
       goal,
       goalAsked: !!g,
+      featured: !!g?.featured,
       total,
       dbTotal,
       endYear: db?.end_year ?? 0,
@@ -917,4 +922,36 @@ export function seriesBoxes(s: Pick<Series, 'comics'>, boxes: Box[]): Array<[Box
     if (id !== null) n.set(id, (n.get(id) ?? 0) + 1);
   }
   return sortBoxes(boxes).filter((b) => n.has(b.id)).map((b) => [b, n.get(b.id)!]);
+}
+
+// ---------------------------------------------------------------- the home long box
+
+/** How many spines stand in the home screen's long box. */
+export const HOME_SPINES = 20;
+
+/**
+ * The series in the home long box: featured ones first, then the most recently added,
+ * up to the limit. Returned in the order given (the home screen's sort).
+ */
+export function homeSpines(sorted: Series[], limit = HOME_SPINES): Series[] {
+  if (sorted.length <= limit) return sorted;
+  const featured = sorted.filter((s) => s.featured).slice(0, limit);
+  const recent = sorted
+    .filter((s) => !s.featured)
+    .sort((a, b) => b.addedAt - a.addedAt)
+    .slice(0, limit - featured.length);
+  const pick = new Set([...featured, ...recent].map((s) => s.key));
+  return sorted.filter((s) => pick.has(s.key));
+}
+
+/** For the shelf page: each box with the series in it and how many of each it holds. */
+export function shelfRows(boxes: Box[], series: Series[]): Array<{ box: Box; spines: Array<{ series: Series; count: number }> }> {
+  return sortBoxes(boxes)
+    .map((box) => ({
+      box,
+      spines: series
+        .map((s) => ({ series: s, count: s.comics.filter((c) => boxIdOf(c, boxes) === box.id).length }))
+        .filter((x) => x.count > 0),
+    }))
+    .filter((r) => r.spines.length > 0);
 }

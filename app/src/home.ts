@@ -5,7 +5,7 @@
 import { boxesPage, boxPage, moveSheet, signBox, type BoxHooks } from './boxes';
 import { comicTitle, editComic, showComic, thumb, type ComicContext } from './comic';
 import { h } from './dom';
-import { confirmAllReviews, loadLibrary, setGoal, setGoals, signComics, type Library } from './library';
+import { confirmAllReviews, loadLibrary, setFeatured, setGoal, setGoals, signComics, type Library } from './library';
 import { goalSheet, startReview } from './review';
 import { changeRun, sortIntoRuns } from './runs';
 import { checkYears } from './years';
@@ -13,6 +13,7 @@ import {
   filterOptions,
   filtersActive,
   FILTER_FIELDS,
+  homeSpines,
   issueGrid,
   lookCounts,
   matches,
@@ -25,6 +26,7 @@ import {
   searchTokens,
   seriesBoxes,
   seriesYears,
+  shelfRows,
   sortComics,
   sortSeries,
   SORTS,
@@ -86,9 +88,10 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   };
 
   const route = () => {
-    const none = { series: null as string | null, settings: false, boxes: false, box: null as number | null };
+    const none = { series: null as string | null, settings: false, boxes: false, shelf: false, box: null as number | null };
     if (location.hash === '#/settings') return { ...none, settings: true };
     if (location.hash === '#/boxes') return { ...none, boxes: true };
+    if (location.hash === '#/shelf') return { ...none, shelf: true };
     const b = /^#\/box\/(\d+)$/.exec(location.hash);
     if (b) return { ...none, box: Number(b[1]) };
     const m = /^#\/series\/(.+)$/.exec(location.hash);
@@ -128,6 +131,8 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       ? hooks.settings(lib, reload)
       : r.boxes
         ? boxesPage(lib, boxHooks)
+        : r.shelf
+          ? shelfPage(lib)
         : r.box !== null
           ? boxPage(lib, r.box, boxHooks)
           : s
@@ -310,36 +315,86 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     );
   }
 
-  function longBox(list: Series[]) {
-    // Spines show the title, like a real spine; the run only when two runs of a title are owned.
+  /** One spine. count overrides how many comics set its width (a box holds only some of a series). */
+  function spine(s: Series, label: string, count = s.comics.length) {
+    let hash = 0;
+    for (const ch of s.key) hash = (hash * 31 + ch.charCodeAt(0)) % 997;
+    const flag = s.reviewCount > 0 || s.yearsToCheck > 0;
+    const width = Math.min(84, 32 + count * 10);
+    const height = Math.min(232, Math.max(190 + (hash % 36), 44 + label.length * 11));
+    return h(
+      'button',
+      {
+        class: `spine${s.featured ? ' spine--featured' : ''}`,
+        type: 'button',
+        style: `width:${width}px;height:${height}px;background:${eraVar(s.era)}`,
+        'aria-label': `${s.name}, ${plural(count, 'comic')}${s.featured ? ', featured' : ''}${flag ? ', needs a look' : ''}. Open`,
+        onclick: () => openSeries(s),
+      },
+      flag ? h('i', { 'aria-hidden': 'true' }) : '',
+      h('span', {}, label),
+    );
+  }
+
+  /** Spines show the title, like a real spine; the run only when two runs of a title are owned. */
+  function spineLabels(all: Series[]) {
     const titles = new Map<string, number>();
-    for (const s of list) titles.set(s.title.toLowerCase(), (titles.get(s.title.toLowerCase()) ?? 0) + 1);
-    const spines = list.map((s) => {
-      const label = s.key === 'm:|' || (titles.get(s.title.toLowerCase()) ?? 0) > 1 ? s.name : s.title;
-      let hash = 0;
-      for (const ch of s.key) hash = (hash * 31 + ch.charCodeAt(0)) % 997;
-      const flag = s.reviewCount > 0 || s.yearsToCheck > 0;
-      const width = Math.min(84, 32 + s.comics.length * 10);
-      const height = Math.min(232, Math.max(190 + (hash % 36), 44 + label.length * 11));
-      return h(
-        'button',
-        {
-          class: 'spine',
-          type: 'button',
-          style: `width:${width}px;height:${height}px;background:${eraVar(s.era)}`,
-          'aria-label': `${s.name}, ${plural(s.comics.length, 'comic')}${flag ? ', needs a look' : ''}. Open`,
-          onclick: () => openSeries(s),
-        },
-        flag ? h('i', { 'aria-hidden': 'true' }) : '',
-        h('span', {}, label),
-      );
-    });
+    for (const s of all) titles.set(s.title.toLowerCase(), (titles.get(s.title.toLowerCase()) ?? 0) + 1);
+    return (s: Series) => (s.key === 'm:|' || (titles.get(s.title.toLowerCase()) ?? 0) > 1 ? s.name : s.title);
+  }
+
+  function longBox(list: Series[]) {
+    const label = spineLabels(list);
+    const shown = homeSpines(list);
+    const more = list.length - shown.length;
+    // The divider card at the end of the box opens the whole shelf.
+    const divider = h(
+      'a',
+      { class: 'divider-card', href: '#/shelf', 'aria-label': `See all ${`${list.length} series`} on the shelf` },
+      h('strong', {}, more ? `All ${list.length}` : 'Shelf'),
+      h('span', {}, more ? 'series \u2192' : 'by box \u2192'),
+    );
     return h(
       'section',
       { class: 'section', 'aria-label': 'Your long box' },
-      h('div', { class: 'longbox' }, ...spines),
+      h('div', { class: 'longbox' }, ...shown.map((s) => spine(s, label(s))), divider),
       legend(),
+      more
+        ? h('p', { class: 'muted small' }, `Showing ${shown.length} of ${list.length} series: your featured ones, then the newest. Feature a series from its page.`)
+        : '',
     );
+  }
+
+  // ---------------------------------------------------------------- the shelf: every box, as spines
+
+  function shelfPage(lib: Library): Array<Node | string> {
+    const label = spineLabels(lib.series);
+    const rows = shelfRows(lib.boxes, sortSeries(lib.series, 'name'));
+    return [
+      h('a', { class: 'btn back', href: '#/' }, '\u2190 Home'),
+      h(
+        'section',
+        { class: 'section' },
+        h('h2', {}, 'Your shelf'),
+        h('p', { class: 'muted small' }, `All ${`${lib.series.length} series`}, box by box. A series split across boxes stands in each of them.`),
+        ...(rows.length
+          ? rows.map((r) =>
+              h(
+                'div',
+                { class: 'shelf-row' },
+                h(
+                  'div',
+                  { class: 'shelf-head' },
+                  h('a', { href: `#/box/${r.box.id}` }, r.box.name),
+                  h('span', { class: 'small muted' }, [r.box.location, plural(r.spines.reduce((n, x) => n + x.count, 0), 'comic')].filter(Boolean).join(', ')),
+                ),
+                h('div', { class: 'longbox longbox--shelf' }, ...r.spines.map((x) => spine(x.series, label(x.series), x.count))),
+              ),
+            )
+          : [h('p', { class: 'muted' }, 'Nothing on the shelf yet.')]),
+        legend(),
+      ),
+    ];
   }
 
   function searchBar(lib: Library) {
@@ -492,6 +547,29 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
 
     const goal: Node[] = [];
     if (s.key !== 'm:|') {
+      goal.push(
+        h(
+          'button',
+          {
+            class: 'btn btn--small feature-toggle',
+            type: 'button',
+            'aria-pressed': s.featured ? 'true' : 'false',
+            onclick: async (e: Event) => {
+              const btn = e.currentTarget as HTMLButtonElement;
+              btn.disabled = true;
+              try {
+                await setFeatured(s, !s.featured);
+                await reload();
+              } catch (err) {
+                goalNote.textContent = err instanceof Error ? err.message : 'Could not save it.';
+                goalNote.hidden = false;
+                btn.disabled = false;
+              }
+            },
+          },
+          s.featured ? '\u2605 Featured on home' : '\u2606 Feature on home',
+        ),
+      );
       goal.push(
         h('p', { class: 'goal-q' }, s.goal ? 'Collecting:' : 'Do you want the full run of this series?'),
         h(
