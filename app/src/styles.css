@@ -1599,3 +1599,9 @@ a.btn {
   opacity: 0.6;
   cursor: default;
 }
+.box-find {
+  margin: 12px 0 4px;
+}
+.box-find p {
+  margin: 6px 0 0;
+}

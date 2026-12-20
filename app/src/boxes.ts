@@ -14,8 +14,11 @@ import {
   boxSummaries,
   boxTypeLabel,
   labelText,
+  matches,
   money,
   moveBox,
+  NO_FILTERS,
+  searchTokens,
   nextBoxName,
   plural,
   sortBoxes,
@@ -28,6 +31,8 @@ import {
 export interface BoxHooks {
   /** Reloads the collection and redraws. */
   changed: () => Promise<void>;
+  /** Redraws the page without reloading (ticking, typing a search). */
+  redraw: () => void;
   openComic: (c: Comic) => void;
 }
 
@@ -133,6 +138,8 @@ export function boxesPage(lib: Library, hooks: BoxHooks): Array<Node | string> {
 
 /** Ticked comics on a box page, kept across redraws. */
 let picking: { boxId: number; ids: Set<number> } | null = null;
+/** What is typed in a box page's search, kept across redraws. */
+let finding: { boxId: number; query: string } = { boxId: 0, query: '' };
 
 export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node | string> {
   const s = boxSummaries(lib.boxes, lib.comics).find((x) => x.box.id === id);
@@ -143,7 +150,33 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
   if (picking && picking.boxId !== b.id) picking = null;
   const pick = picking;
   if (pick) for (const cid of [...pick.ids]) if (!s.comics.some((c) => c.id === cid)) pick.ids.delete(cid);
-  const redraw = () => void hooks.changed();
+  const redraw = hooks.redraw;
+  if (finding.boxId !== b.id) finding = { boxId: b.id, query: '' };
+  const tokens = searchTokens(finding.query);
+  const shown = tokens.length ? s.comics.filter((c) => matches(c, tokens, NO_FILTERS)) : s.comics;
+  const find = h('input', {
+    id: 'box-find',
+    type: 'search',
+    class: 'search',
+    placeholder: 'Search this box: hulk 181, saga',
+    'aria-label': `Search ${b.name}`,
+    autocomplete: 'off',
+    enterkeyhint: 'search',
+  }) as HTMLInputElement;
+  find.value = finding.query;
+  find.addEventListener('input', () => {
+    finding.query = find.value;
+    redraw();
+  });
+  const findArea =
+    s.comics.length > 1
+      ? h(
+          'div',
+          { class: 'box-find' },
+          find,
+          tokens.length ? h('p', { class: 'small muted', 'aria-live': 'polite' }, shown.length ? `${shown.length} of ${plural(s.comics.length, 'comic')} match.` : 'Nothing in this box matches.') : '',
+        )
+      : '';
   const copyNote = h('span', { class: 'small muted', role: 'status' });
 
   const tools = h(
@@ -216,7 +249,7 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
       },
       count ? `Move ${plural(count, 'comic')}\u2026` : 'Tick comics to move',
     );
-    const all = count === s.comics.length;
+    const all = shown.length > 0 && shown.every((c) => pick.ids.has(c.id));
     bar = h(
       'div',
       { class: 'pick-bar' },
@@ -227,11 +260,14 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
           class: 'btn btn--small',
           type: 'button',
           onclick: () => {
-            pick.ids = all ? new Set() : new Set(s.comics.map((c) => c.id));
+            for (const c of shown) {
+              if (all) pick.ids.delete(c.id);
+              else pick.ids.add(c.id);
+            }
             redraw();
           },
         },
-        all ? 'Untick all' : 'Tick all',
+        `${all ? 'Untick' : 'Tick'} ${tokens.length ? 'these' : 'all'}`,
       ),
       h(
         'button',
@@ -279,8 +315,9 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
     fullness(s),
     tools,
     lines,
+    findArea,
     bar,
-    h('section', { class: 'section' }, ...s.comics.map(row)),
+    h('section', { class: 'section' }, ...shown.map(row)),
   ];
 }
 

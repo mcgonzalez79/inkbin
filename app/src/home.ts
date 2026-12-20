@@ -81,6 +81,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   };
   const boxHooks: BoxHooks = {
     changed: () => reload(),
+    redraw: () => void draw(),
     openComic: (c) => void showComic(c, ctx),
   };
 
