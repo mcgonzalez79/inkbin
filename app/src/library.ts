@@ -381,3 +381,15 @@ export async function setFeatured(s: Series, featured: boolean) {
     );
   }
 }
+
+/** The newest inbox comic the owner chose to leave there (Leave them there). 0 before the migration runs. */
+export async function loadInboxSeen(): Promise<number> {
+  const { data, error } = await supabase!.from('user_settings').select('inbox_seen').maybeSingle();
+  if (error) return 0;
+  return Number((data as { inbox_seen?: number } | null)?.inbox_seen) || 0;
+}
+
+export async function saveInboxSeen(userId: string, id: number) {
+  const { error } = await supabase!.from('user_settings').update({ inbox_seen: id }).eq('user_id', userId);
+  if (error) console.warn('Could not save Leave them there to your account; it is kept on this device', error);
+}

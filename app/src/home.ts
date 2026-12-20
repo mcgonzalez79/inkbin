@@ -5,7 +5,7 @@
 import { boxesPage, boxPage, moveSheet, signBox, type BoxHooks } from './boxes';
 import { comicTitle, editComic, showComic, thumb, type ComicContext } from './comic';
 import { h } from './dom';
-import { confirmAllReviews, loadLibrary, setFeatured, setGoal, setGoals, signComics, type Library } from './library';
+import { confirmAllReviews, loadInboxSeen, loadLibrary, saveInboxSeen, setFeatured, setGoal, setGoals, signComics, type Library } from './library';
 import { goalSheet, startReview } from './review';
 import { changeRun, sortIntoRuns } from './runs';
 import { checkYears } from './years';
@@ -101,7 +101,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   async function reload() {
     if (stopped) return;
     try {
-      lib = await loadLibrary();
+      [lib, accountSeen] = await Promise.all([loadLibrary(), loadInboxSeen()]);
     } catch (e) {
       root.replaceChildren(h('p', { class: 'error', role: 'alert' }, e instanceof Error ? e.message : 'Could not load your comics.'));
       return;
@@ -218,7 +218,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     const n = lookCounts(lib);
     // Comics waiting in the inbox bin, once there are boxes to put them in.
     const inbox = lib.boxes.find((b) => b.type === 'inbox_bin');
-    // "Leave them there" hides the line until newer comics arrive (ids only grow). Kept per device.
+    // "Leave them there" hides the line until newer comics arrive (ids only grow). Kept on the account.
     const inInbox = inbox && lib.boxes.length > 1 ? lib.comics.filter((c) => c.box === inbox.name) : [];
     const seen = inboxSeen();
     const toPutAway = inInbox.filter((c) => c.id > seen).length;
@@ -307,20 +307,26 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     return h('section', { class: 'section tray', 'aria-label': 'Needs a look' }, h('h2', {}, 'Needs a look'), ...lines, error);
   }
 
+  // Saved on the account, and on this device in case the account can't be reached.
   const seenKey = `inkbin.inboxSeen.${hooks.userId}`;
+  let accountSeen = 0;
   function inboxSeen(): number {
+    let local = 0;
     try {
-      return Number(localStorage.getItem(seenKey)) || 0;
+      local = Number(localStorage.getItem(seenKey)) || 0;
     } catch {
-      return 0;
+      /* private browsing */
     }
+    return Math.max(local, accountSeen);
   }
   function setInboxSeen(id: number) {
+    accountSeen = Math.max(accountSeen, id);
     try {
       localStorage.setItem(seenKey, String(id));
     } catch {
-      /* private browsing: the line just comes back next time */
+      /* private browsing */
     }
+    void saveInboxSeen(hooks.userId, id);
   }
 
   function clearSearch() {
