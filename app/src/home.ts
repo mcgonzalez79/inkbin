@@ -2,6 +2,7 @@
 // and the series page (collecting goal, run map, issue grid). Routes live in the URL hash
 // so the phone's back gesture works: #/ for home, #/series/<key> for a series.
 
+import { boxesPage, boxPage, moveSheet, signBox, type BoxHooks } from './boxes';
 import { comicTitle, editComic, showComic, thumb, type ComicContext } from './comic';
 import { h } from './dom';
 import { confirmAllReviews, loadLibrary, setGoal, setGoals, signComics, type Library } from './library';
@@ -22,6 +23,7 @@ import {
   runHint,
   runMap,
   searchTokens,
+  seriesBoxes,
   seriesYears,
   sortComics,
   sortSeries,
@@ -74,12 +76,22 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       await reload();
     },
     find: (id) => lib?.comics.find((c) => c.id === id),
+    boxes: () => lib?.boxes ?? [],
+    moveComic: (c) => moveSheet({ comics: [c], boxes: lib?.boxes ?? [], hooks: boxHooks }),
+  };
+  const boxHooks: BoxHooks = {
+    changed: () => reload(),
+    openComic: (c) => void showComic(c, ctx),
   };
 
   const route = () => {
-    if (location.hash === '#/settings') return { series: null, settings: true };
+    const none = { series: null as string | null, settings: false, boxes: false, box: null as number | null };
+    if (location.hash === '#/settings') return { ...none, settings: true };
+    if (location.hash === '#/boxes') return { ...none, boxes: true };
+    const b = /^#\/box\/(\d+)$/.exec(location.hash);
+    if (b) return { ...none, box: Number(b[1]) };
     const m = /^#\/series\/(.+)$/.exec(location.hash);
-    return m ? { series: decodeURIComponent(m[1]), settings: false } : { series: null, settings: false };
+    return m ? { ...none, series: decodeURIComponent(m[1]) } : none;
   };
 
   async function reload() {
@@ -110,7 +122,16 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     if (!lib || stopped) return;
     const r = route();
     const s = r.series ? lib.series.find((x) => x.key === r.series) : null;
-    const body = r.settings ? hooks.settings(lib, reload) : s ? await seriesPage(s) : await homeView(lib);
+    if (r.box !== null) await signBox(lib, r.box);
+    const body = r.settings
+      ? hooks.settings(lib, reload)
+      : r.boxes
+        ? boxesPage(lib, boxHooks)
+        : r.box !== null
+          ? boxPage(lib, r.box, boxHooks)
+          : s
+            ? await seriesPage(s)
+            : await homeView(lib);
     // Keep the search box focused while typing.
     const active = document.activeElement as HTMLElement | null;
     const activeId = active?.id;
@@ -189,7 +210,10 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   let confirmArmed = false;
   function tray(lib: Library): Node | string {
     const n = lookCounts(lib);
-    if (!n.review && !n.noGoal && !n.years) return '';
+    // Comics waiting in the inbox bin, once there are boxes to put them in.
+    const inbox = lib.boxes.find((b) => b.type === 'inbox_bin');
+    const toPutAway = inbox && lib.boxes.length > 1 ? lib.comics.filter((c) => c.box === inbox.name).length : 0;
+    if (!n.review && !n.noGoal && !n.years && !toPutAway) return '';
     const error = h('p', { class: 'error', role: 'alert' });
     error.hidden = true;
     const fail = (e: unknown) => {
@@ -253,6 +277,17 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
             filtersOpen = true;
             void draw();
           }),
+        ),
+      );
+    }
+    if (toPutAway && inbox) {
+      lines.push(
+        line(
+          `${plural(toPutAway, 'comic')} in the inbox bin to put away`,
+          button('Put away', () => {
+            location.hash = `#/box/${inbox.id}`;
+            window.scrollTo(0, 0);
+          }, true),
         ),
       );
     }
@@ -430,6 +465,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         h('strong', {}, comicTitle(c) + (c.variant ? ` (${c.variant})` : '') + (c.needsReview ? ' (check)' : '')),
         meta ? h('div', { class: 'small muted' }, meta) : '',
         c.characters.length ? h('div', { class: 'small muted' }, c.characters.slice(0, 6).join(', ')) : '',
+        lib && lib.boxes.length > 1 && c.box ? h('div', { class: 'small box-tag' }, `In ${c.box}`) : '',
       ),
       h('div', { class: 'val' }, c.value ? money(c.value) : ''),
     );
@@ -536,6 +572,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         s.value ? h('div', { class: 'sticker' }, money(s.value), h('small', {}, 'estimated value')) : '',
       ),
       h('p', {}, `You own ${plural(s.comics.length, 'comic')}${s.value ? `, worth about ${money(s.value)}` : ''}.`),
+      whereTheyAre(s),
       runsAndYears(s),
       ...goal,
       missingLine ? h('p', { class: 'missing-line' }, missingLine) : '',
@@ -543,6 +580,33 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       note ? h('p', { class: 'muted small' }, note) : '',
       h('div', { class: 'grid' }, ...issueGrid(s).map((cell) => (cell.kind === 'comic' ? coverCell(cell.comic) : gapCell(cell.from, cell.to)))),
     ];
+  }
+
+  /** Which boxes the series is in, with a button to move all of it into one box. */
+  function whereTheyAre(s: Series): Node | string {
+    if (!lib || lib.boxes.length < 2) return '';
+    const where = seriesBoxes(s, lib.boxes);
+    const parts: Array<Node | string> = [where.length === 1 && s.comics.length > 1 ? 'All in ' : 'In '];
+    where.forEach(([b, n], i) => {
+      if (i) parts.push(i === where.length - 1 ? ' and ' : ', ');
+      parts.push(h('a', { href: `#/box/${b.id}` }, b.name));
+      if (where.length > 1) parts.push(` (${n})`);
+    });
+    parts.push('. ');
+    return h(
+      'p',
+      { class: 'where' },
+      ...parts,
+      h(
+        'button',
+        {
+          class: 'btn btn--small',
+          type: 'button',
+          onclick: () => moveSheet({ comics: s.comics, boxes: lib!.boxes, hooks: boxHooks, what: s.comics.length === 1 ? undefined : `all of ${s.name}` }),
+        },
+        s.comics.length === 1 ? 'Move' : where.length > 1 ? 'Put them together' : 'Move series',
+      ),
+    );
   }
 
   /** Sort into runs (when two runs look mixed together), Change run, and Check years. */

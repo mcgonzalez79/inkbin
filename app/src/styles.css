@@ -1477,3 +1477,125 @@ a.btn {
 .year-box input {
   margin-top: 0;
 }
+
+/* ---------------------------------------------------------------- milestone 7: boxes */
+
+.header-links {
+  display: flex;
+  gap: 8px;
+}
+.box-card {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin: 0 0 10px;
+  border: var(--border) solid var(--line);
+  border-left: 6px solid var(--box);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.box-card--inbox {
+  border-left-color: var(--hot);
+}
+.box-card-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  color: var(--ink);
+  text-decoration: none;
+  min-width: 0;
+}
+.box-card-main strong {
+  font: 800 italic 1.5rem/1.1 var(--font-display);
+  text-transform: uppercase;
+}
+.box-peek {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.box-order {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 8px 8px 0;
+}
+.box-full {
+  margin: 4px 0 2px;
+}
+.box-full .bar {
+  margin: 0 0 3px;
+  max-width: 320px;
+}
+.box-full .bar i {
+  background: var(--accent);
+}
+.box-full .bar i.over {
+  background: var(--hot);
+}
+.pulled--box {
+  background: var(--box);
+  color: var(--ink);
+}
+.box-lines {
+  margin: 12px 0;
+}
+.box-lines ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.box-lines li {
+  margin: 0 0 4px;
+}
+.pick-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 10px 0;
+  background: var(--bg);
+  border-bottom: var(--border) solid var(--line);
+}
+.item--pick {
+  grid-template-columns: 24px 44px 1fr auto;
+}
+.item--pick input {
+  width: 22px;
+  height: 22px;
+}
+.item--pick.picked {
+  border-color: var(--hot);
+}
+.box-tag {
+  color: var(--accent);
+  font-weight: 700;
+}
+.where {
+  margin: 4px 0 10px;
+}
+.where .btn {
+  margin-left: 4px;
+}
+.box-move {
+  display: block;
+  margin: 6px 0 0 auto;
+}
+.new-box {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  margin: 10px 0;
+}
+.new-box .btn {
+  grid-column: 1 / -1;
+}
+.sheet-option:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

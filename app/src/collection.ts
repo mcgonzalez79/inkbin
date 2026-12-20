@@ -2,29 +2,27 @@
 // a user can only ever write their own copies, scans, boxes and series settings.
 
 import type { Candidate, SavedIssue } from './lookup';
+import { sortBoxes, type Box } from './model';
 import { supabase } from './supabase';
 
-export interface Box {
-  id: number;
-  name: string;
-  type: 'short_box' | 'long_box' | 'inbox_bin';
-}
+export type { Box };
+const BOX_COLUMNS = 'id, name, type, location, sort_order';
 
 /** The owner's boxes, inbox bin first. Makes the inbox bin if it is somehow missing. */
 export async function listBoxes(): Promise<Box[]> {
-  const { data, error } = await supabase!.from('boxes').select('id, name, type').order('sort_order').order('id');
+  const { data, error } = await supabase!.from('boxes').select(BOX_COLUMNS).order('sort_order').order('id');
   if (error) throw new Error(`Could not load your boxes: ${error.message}`);
   const boxes = (data ?? []) as Box[];
   if (!boxes.some((b) => b.type === 'inbox_bin')) {
     const { data: inbox, error: made } = await supabase!
       .from('boxes')
       .insert({ name: 'Inbox', type: 'inbox_bin', sort_order: 0 })
-      .select('id, name, type')
+      .select(BOX_COLUMNS)
       .single();
     if (made) throw new Error(`Could not make your inbox bin: ${made.message}`);
     boxes.unshift(inbox as Box);
   }
-  return boxes.sort((a, b) => Number(b.type === 'inbox_bin') - Number(a.type === 'inbox_bin'));
+  return sortBoxes(boxes);
 }
 
 export const issueTitle = (issue: SavedIssue) =>

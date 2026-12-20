@@ -10,6 +10,9 @@ import {
   issueFields,
   manualDetails,
   nextYearSource,
+  placeComics,
+  type Box,
+  type BoxType,
   parseValue,
   relinkFields,
   toComic,
@@ -34,6 +37,8 @@ export interface Library {
   comics: Comic[];
   series: Series[];
   goals: Map<string, GoalRow>;
+  /** The owner's boxes, inbox bin first, then in their order. */
+  boxes: Box[];
 }
 
 /** Every copy the owner has, a page of 1000 at a time, plus their collecting goals. */
@@ -50,9 +55,10 @@ export async function loadLibrary(): Promise<Library> {
     if (!data || data.length < 1000) break;
   }
   const goals = new Map<string, GoalRow>();
-  const [db, manual] = await Promise.all([
+  const [db, manual, boxes] = await Promise.all([
     supabase!.from('user_series').select('series_id, collecting_goal, issue_count_override'),
     supabase!.from('user_manual_series').select('key, collecting_goal, issue_count_override'),
+    listBoxes(),
   ]);
   for (const g of (db.data ?? []) as Array<GoalRow & { series_id: number }>) goals.set(`s:${g.series_id}`, g);
   // Before the milestone 4 migration runs this table is missing; typed series just have no goal yet.
@@ -60,7 +66,8 @@ export async function loadLibrary(): Promise<Library> {
   for (const g of (manual.data ?? []) as Array<GoalRow & { key: string }>) goals.set(`m:${g.key}`, g);
 
   const comics = rows.map(toComic);
-  return { comics, series: groupSeries(comics, goals), goals };
+  placeComics(comics, boxes);
+  return { comics, series: groupSeries(comics, goals), goals, boxes };
 }
 
 /** Sets a series' collecting goal and, for a full run, the owner's issue count (null = use the database's). */
@@ -185,6 +192,8 @@ export interface SaveInput {
   /** The database issue it is linked to now (kept, or found by a lookup), or null for none. */
   issue: LinkedIssue | null;
   yearChecked: boolean;
+  /** The box it goes in; null leaves an existing comic where it is and puts a new one in the inbox bin. */
+  boxId?: number | null;
 }
 
 /** A saved comic is confirmed, so the scan's review notes (why, and the choices it found) go. The barcode stays. */
@@ -195,7 +204,7 @@ function confirmedDetails(m: Record<string, unknown> | null): Record<string, unk
 }
 
 /** Saves the edit sheet. Returns the copy's id. */
-export async function saveComic({ comic, fields, issue, yearChecked }: SaveInput): Promise<number> {
+export async function saveComic({ comic, fields, issue, yearChecked, boxId }: SaveInput): Promise<number> {
   const db = issue?.fields ?? null;
   const before = comic ? formFields(comic) : null;
   const value = parseValue(fields.value);
@@ -209,6 +218,7 @@ export async function saveComic({ comic, fields, issue, yearChecked }: SaveInput
     year_source: nextYearSource(fields, comic, db?.year ?? '', yearChecked),
     needs_review: false,
   };
+  if (boxId) row.box_id = boxId;
   if (!row.issue_id && !row.manual_details) throw new Error('Type at least a series or an issue number.');
   if (!before || before.condition !== fields.condition.trim()) row.condition_source = row.condition ? 'owner' : null;
   if (!before || before.value !== fields.value.trim()) {
@@ -223,10 +233,10 @@ export async function saveComic({ comic, fields, issue, yearChecked }: SaveInput
     const { error } = await supabase!.from('copies').update(row).eq('id', id);
     if (error) throw new Error(`Could not save the comic: ${error.message}`);
   } else {
-    const inbox = (await listBoxes())[0];
+    const inbox = boxId ? null : (await listBoxes())[0];
     const { data, error } = await supabase!
       .from('copies')
-      .insert({ ...row, box_id: inbox?.id ?? null })
+      .insert({ box_id: inbox?.id ?? null, ...row })
       .select('id')
       .single();
     if (error || !data) throw new Error(`Could not save the comic: ${error?.message}`);
@@ -285,4 +295,73 @@ export async function relinkCopy(c: Comic, issue: SavedIssue) {
   await supabase!
     .from('user_series')
     .upsert({ series_id: link.seriesId }, { onConflict: 'user_id,series_id', ignoreDuplicates: true });
+}
+
+// ---------------------------------------------------------------- boxes (milestone 7)
+
+export interface BoxInput {
+  name: string;
+  type: BoxType;
+  location: string;
+}
+
+/** Box names must differ, because a restore from a backup finds boxes by name. */
+function checkName(name: string, boxes: Box[], self?: number) {
+  const n = name.trim();
+  if (!n) throw new Error('Give the box a name.');
+  if (n.length > 60) throw new Error('Keep the name under 60 characters.');
+  if (boxes.some((b) => b.id !== self && b.name.trim().toLowerCase() === n.toLowerCase())) {
+    throw new Error(`You already have a box called \u201c${n}\u201d.`);
+  }
+  return n;
+}
+
+export async function createBox(input: BoxInput, boxes: Box[]): Promise<number> {
+  const name = checkName(input.name, boxes);
+  if (input.type === 'inbox_bin') throw new Error('You already have an inbox bin.');
+  const last = Math.max(0, ...boxes.map((b) => b.sort_order));
+  const { data, error } = await supabase!
+    .from('boxes')
+    .insert({ name, type: input.type, location: input.location.trim() || null, sort_order: last + 1 })
+    .select('id')
+    .single();
+  if (error || !data) throw new Error(`Could not make the box: ${error?.message}`);
+  return data.id as number;
+}
+
+export async function updateBox(box: Box, input: BoxInput, boxes: Box[]) {
+  const name = checkName(input.name, boxes, box.id);
+  // The inbox bin stays the inbox bin, and no other box can become one.
+  const type = box.type === 'inbox_bin' ? 'inbox_bin' : input.type === 'inbox_bin' ? box.type : input.type;
+  const { error } = await supabase!
+    .from('boxes')
+    .update({ name, type, location: input.location.trim() || null })
+    .eq('id', box.id);
+  if (error) throw new Error(`Could not save the box: ${error.message}`);
+}
+
+/** Removes a box. Its comics go back to the inbox bin first, so none are left without a box. */
+export async function deleteBox(box: Box, boxes: Box[]) {
+  if (box.type === 'inbox_bin') throw new Error('The inbox bin can\u2019t be removed.');
+  const inbox = boxes.find((b) => b.type === 'inbox_bin');
+  if (!inbox) throw new Error('Could not find your inbox bin.');
+  const { error: moved } = await supabase!.from('copies').update({ box_id: inbox.id }).eq('box_id', box.id);
+  if (moved) throw new Error(`Could not move its comics to the inbox bin: ${moved.message}`);
+  const { error } = await supabase!.from('boxes').delete().eq('id', box.id);
+  if (error) throw new Error(`Could not remove the box: ${error.message}`);
+}
+
+/** Saves new sort orders (Move up, Move down). */
+export async function saveBoxOrder(changes: Array<{ id: number; sort_order: number }>) {
+  const results = await Promise.all(changes.map((c) => supabase!.from('boxes').update({ sort_order: c.sort_order }).eq('id', c.id)));
+  const error = results.find((r) => r.error)?.error;
+  if (error) throw new Error(`Could not save the order: ${error.message}`);
+}
+
+/** Puts comics in a box, up to 200 per request. */
+export async function moveCopies(ids: number[], boxId: number): Promise<void> {
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error } = await supabase!.from('copies').update({ box_id: boxId }).in('id', ids.slice(i, i + 200));
+    if (error) throw new Error(`Could not move ${ids.length === 1 ? 'the comic' : 'the comics'}: ${error.message}`);
+  }
 }

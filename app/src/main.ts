@@ -256,7 +256,12 @@ async function home(session: Session, next?: HomeAction) {
             'div',
             { class: 'header-side' },
             h('div', { class: 'sticker' }, money(total), h('small', {}, 'estimated value')),
-            h('a', { class: 'btn btn--small', href: '#/settings' }, 'Settings'),
+            h(
+              'div',
+              { class: 'header-links' },
+              h('a', { class: 'btn btn--small', href: '#/boxes' }, 'Boxes'),
+              h('a', { class: 'btn btn--small', href: '#/settings' }, 'Settings'),
+            ),
           ),
         ),
         h(

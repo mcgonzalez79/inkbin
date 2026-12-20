@@ -12,7 +12,19 @@ import {
   type LinkedIssue,
 } from './library';
 import { runLookup, type Candidate, type Credit, type LookupRequest, type SavedIssue } from './lookup';
-import { DETAIL_KEYS, formFields, money, seriesName, yearNote, yearVerified, type Comic, type ComicFields, type DetailKey } from './model';
+import {
+  boxIdOf,
+  DETAIL_KEYS,
+  formFields,
+  money,
+  seriesName,
+  yearNote,
+  yearVerified,
+  type Box,
+  type Comic,
+  type ComicFields,
+  type DetailKey,
+} from './model';
 
 /** Opens a bottom sheet; returns it and a close function that removes it. */
 export function openSheet(label: string): { dialog: HTMLDialogElement; close: () => void } {
@@ -45,6 +57,10 @@ export interface ComicContext {
   changed: () => Promise<void>;
   /** Fresh copy of a comic after a reload, if it still exists. */
   find: (id: number) => Comic | undefined;
+  /** The owner's boxes, for the Box line and the edit sheet's box picker. */
+  boxes?: () => Box[];
+  /** Opens the sheet to move a comic to another box. */
+  moveComic?: (c: Comic) => void;
 }
 
 // ---------------------------------------------------------------- the issue card
@@ -65,6 +81,37 @@ export async function showComic(c: Comic, ctx: ComicContext) {
   add('Condition', c.condition);
   add('Estimated value', c.value ? money(c.value) : '');
   add('Notes', c.notes);
+  const boxes = ctx.boxes?.() ?? [];
+  const inBox = boxes.find((b) => b.id === boxIdOf(c, boxes));
+  if (inBox) {
+    rows.push(
+      h(
+        'div',
+        { class: 'vrow' },
+        h('span', {}, 'Box'),
+        h(
+          'span',
+          {},
+          h('a', { href: `#/box/${inBox.id}`, onclick: () => close() }, inBox.name),
+          inBox.location ? h('small', {}, inBox.location) : '',
+          ctx.moveComic
+            ? h(
+                'button',
+                {
+                  class: 'btn btn--small box-move',
+                  type: 'button',
+                  onclick: () => {
+                    close();
+                    ctx.moveComic!(ctx.find(c.id) ?? c);
+                  },
+                },
+                'Move',
+              )
+            : '',
+        ),
+      ),
+    );
+  }
 
   const photoNote = h('p', { class: 'muted small', role: 'status' });
   const file = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true }) as HTMLInputElement;
@@ -226,6 +273,17 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
     h('p', { class: 'muted small' }, c ? yearNote(c) : 'A year from the database, or one you type, counts as checked.'),
     h('label', { class: 'check' }, yearChecked, h('span', {}, 'I\u2019ve checked this year')),
   );
+
+  // Which box it's in. Shown once there is more than the inbox bin.
+  const boxList = ctx.boxes?.() ?? [];
+  const boxSelect = h(
+    'select',
+    { name: 'box' },
+    ...boxList.map((b) => h('option', { value: String(b.id) }, `${b.name}${b.type === 'inbox_bin' ? ' (inbox bin)' : ''}${b.location ? `, ${b.location}` : ''}`)),
+  ) as HTMLSelectElement;
+  const startBox = c ? boxIdOf(c, boxList) : (boxList.find((b) => b.type === 'inbox_bin')?.id ?? null);
+  if (startBox !== null) boxSelect.value = String(startBox);
+  const boxField = boxList.length > 1 ? h('label', { class: 'field' }, h('span', {}, 'Box'), boxSelect) : '';
 
   const cover = h('div', { class: 'edit-cover' }, thumb(c, 'cover'));
   const lookupArea = h('div', { class: 'lookup-area', 'aria-live': 'polite' });
@@ -429,7 +487,14 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
         save.disabled = true;
         message.hidden = true;
         try {
-          const id = await saveComic({ comic: c, fields: values(), issue: linked, yearChecked: yearChecked.checked });
+          const chosen = boxList.length > 1 ? Number(boxSelect.value) || null : null;
+          const id = await saveComic({
+            comic: c,
+            fields: values(),
+            issue: linked,
+            yearChecked: yearChecked.checked,
+            boxId: chosen !== null && chosen !== startBox ? chosen : !c ? chosen : null,
+          });
           if (review) outcome = 'confirmed';
           close();
           await ctx.changed();
@@ -463,6 +528,7 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
     ...fields.slice(0, 5).flat(),
     yearBox,
     ...fields.slice(5).flat(),
+    boxField,
     message,
     review
       ? h(

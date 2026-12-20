@@ -38,7 +38,9 @@ export async function boxPicker(): Promise<{ el: HTMLElement; value: () => numbe
   const select = h(
     'select',
     { name: 'box' },
-    ...boxes.map((b) => h('option', { value: String(b.id) }, b.type === 'inbox_bin' ? `${b.name} (inbox bin)` : b.name)),
+    ...boxes.map((b) =>
+      h('option', { value: String(b.id) }, `${b.name}${b.type === 'inbox_bin' ? ' (inbox bin)' : ''}${b.location ? `, ${b.location}` : ''}`),
+    ),
   ) as HTMLSelectElement;
   return {
     el: h('label', { class: 'field' }, h('span', {}, 'Scan into'), select),
