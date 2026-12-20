@@ -195,7 +195,7 @@ export function wantedPage(lib: Library, hooks: StatsHooks): Array<Node | string
     );
 
   return [
-    back('\u2190 Stats', '#/stats'),
+    back(),
     h(
       'section',
       { class: 'section' },

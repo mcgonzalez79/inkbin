@@ -179,7 +179,7 @@ supabase functions deploy lookup --remote=abcd1234 --no-verify-jwt
 
 ### Try it
 
-Sign in to Inkbin and tap **Look up a comic**. Type `hulk 181`, or open
+Sign in to Inkbin and tap **Add comics**, then **Comic lookup**. Type `hulk 181`, or open
 **Series, issue and run** to fill in the details. One match shows its full
 details; several show their covers to tap. Each answer is saved to the shared
 catalog and cached, so the same lookup never goes to Metron twice.

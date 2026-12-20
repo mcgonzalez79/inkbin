@@ -10,7 +10,7 @@ import { goalSheet, startReview } from './review';
 import { settingsOpenedFrom } from './settings';
 import { changeRun, sortIntoRuns } from './runs';
 import { duplicatesPage, enterValues, statsPage, wantedPage, type StatsHooks } from './stats';
-import { parseIssueList, unvalued, wantKey, wantLabel, wantRow, type Want } from './tally';
+import { parseIssueList, unvalued, wanted, wantKey, wantLabel, wantRow, type Want } from './tally';
 import { checkYears } from './years';
 import {
   filterOptions,
@@ -222,7 +222,21 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     } else {
       const { items, nav } = paged(sorted);
       await signComics(items.map((s) => s.cover).filter((c): c is Comic => !!c));
-      out.push(h('section', { class: 'section' }, h('h2', {}, 'All series'), ...items.map(seriesCard), nav));
+      const want = wanted(lib.series, lib.wants).reduce((n, w) => n + w.count, 0);
+      out.push(
+        h(
+          'section',
+          { class: 'section' },
+          h(
+            'div',
+            { class: 'section-head' },
+            h('h2', {}, 'All series'),
+            h('a', { class: 'btn btn--small wanted-btn', href: '#/wanted' }, 'Wanted', want ? h('span', { class: 'count-badge' }, String(want)) : ''),
+          ),
+          ...items.map(seriesCard),
+          nav,
+        ),
+      );
     }
     return out;
   }
@@ -700,6 +714,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       runsAndYears(s),
       ...goal,
       missingLine ? h('p', { class: 'missing-line' }, missingLine) : '',
+      (s.goal === 'full_run' && s.missingCount) || seriesWants(s).length ? h('p', { class: 'small' }, h('a', { href: '#/wanted' }, 'See the whole wanted list \u2192')) : '',
       wantedHere(s),
       runMapView(s),
       note ? h('p', { class: 'muted small' }, note) : '',

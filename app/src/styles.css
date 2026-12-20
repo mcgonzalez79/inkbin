@@ -1949,3 +1949,25 @@ button.slot.gap {
 .wanted-row .missing-line small {
   font-weight: 400;
 }
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.section-head h2 {
+  margin: 0;
+}
+.wanted-btn {
+  gap: 6px;
+}
+.count-badge {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--hot);
+  color: var(--on-hot);
+  font-size: 12px;
+  text-align: center;
+}
