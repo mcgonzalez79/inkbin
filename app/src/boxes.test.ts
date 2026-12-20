@@ -129,3 +129,11 @@ test('filter by box', () => {
   const inLong1 = comics.filter((c) => matches(c, [], { ...NO_FILTERS, box: 'long box 1' }));
   assert.equal(inLong1.length, 5);
 });
+
+test('home long box: featured first, then the newest, in the sort order given', async () => {
+  const { homeSpines } = await import('./model.ts');
+  const mk = (key: string, addedAt: number, featured = false) => ({ key, addedAt, featured }) as unknown as import('./model.ts').Series;
+  const list = [mk('a', 1), mk('b', 5, true), mk('c', 9), mk('d', 3), mk('e', 7)];
+  assert.deepEqual(homeSpines(list, 3).map((s) => s.key), ['b', 'c', 'e']);
+  assert.deepEqual(homeSpines(list, 10).map((s) => s.key), ['a', 'b', 'c', 'd', 'e']);
+});

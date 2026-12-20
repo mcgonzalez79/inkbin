@@ -55,15 +55,17 @@ export async function loadLibrary(): Promise<Library> {
     if (!data || data.length < 1000) break;
   }
   const goals = new Map<string, GoalRow>();
-  const [db, manual, boxes] = await Promise.all([
-    supabase!.from('user_series').select('series_id, collecting_goal, issue_count_override'),
-    supabase!.from('user_manual_series').select('key, collecting_goal, issue_count_override'),
-    listBoxes(),
-  ]);
-  for (const g of (db.data ?? []) as Array<GoalRow & { series_id: number }>) goals.set(`s:${g.series_id}`, g);
+  // "featured" comes with the featured-series migration; until it runs, load without it.
+  const goalRows = async (table: 'user_series' | 'user_manual_series', id: string): Promise<{ data: unknown[] | null; error: { message: string } | null }> => {
+    const base: string = `${id}, collecting_goal, issue_count_override`;
+    const r = await supabase!.from(table).select(`${base}, featured`);
+    return r.error && /featured/.test(r.error.message) ? supabase!.from(table).select(base) : r;
+  };
+  const [db, manual, boxes] = await Promise.all([goalRows('user_series', 'series_id'), goalRows('user_manual_series', 'key'), listBoxes()]);
+  for (const g of (db.data ?? []) as unknown as Array<GoalRow & { series_id: number }>) goals.set(`s:${g.series_id}`, g);
   // Before the milestone 4 migration runs this table is missing; typed series just have no goal yet.
   if (manual.error) console.warn('Collecting goals for typed series are unavailable', manual.error);
-  for (const g of (manual.data ?? []) as Array<GoalRow & { key: string }>) goals.set(`m:${g.key}`, g);
+  for (const g of (manual.data ?? []) as unknown as Array<GoalRow & { key: string }>) goals.set(`m:${g.key}`, g);
 
   const comics = rows.map(toComic);
   placeComics(comics, boxes);
@@ -364,4 +366,30 @@ export async function moveCopies(ids: number[], boxId: number): Promise<void> {
     const { error } = await supabase!.from('copies').update({ box_id: boxId }).in('id', ids.slice(i, i + 200));
     if (error) throw new Error(`Could not move ${ids.length === 1 ? 'the comic' : 'the comics'}: ${error.message}`);
   }
+}
+
+/** Shows a series in the home screen's long box, or stops showing it there. */
+export async function setFeatured(s: Series, featured: boolean) {
+  const { error } = s.seriesId
+    ? await supabase!.from('user_series').upsert({ series_id: s.seriesId, featured }, { onConflict: 'user_id,series_id' })
+    : await supabase!.from('user_manual_series').upsert({ key: s.key.slice(2), featured }, { onConflict: 'user_id,key' });
+  if (error) {
+    throw new Error(
+      /featured/.test(error.message)
+        ? 'Featuring a series needs the migration supabase/migrations/20261222000000_featured_series.sql (run it in the Supabase SQL Editor).'
+        : `Could not save it: ${error.message}`,
+    );
+  }
+}
+
+/** The newest inbox comic the owner chose to leave there (Leave them there). 0 before the migration runs. */
+export async function loadInboxSeen(): Promise<number> {
+  const { data, error } = await supabase!.from('user_settings').select('inbox_seen').maybeSingle();
+  if (error) return 0;
+  return Number((data as { inbox_seen?: number } | null)?.inbox_seen) || 0;
+}
+
+export async function saveInboxSeen(userId: string, id: number) {
+  const { error } = await supabase!.from('user_settings').update({ inbox_seen: id }).eq('user_id', userId);
+  if (error) console.warn('Could not save Leave them there to your account; it is kept on this device', error);
 }

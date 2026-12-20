@@ -1605,8 +1605,96 @@ a.btn {
 .box-find p {
   margin: 6px 0 0;
 }
+
+/* Featured spines, the divider card at the end of the long box, and the shelf page. */
+/* Featured: a small star printed at the top of the spine, in the spine's own ink. */
+.spine--featured {
+  padding-top: 36px;
+}
+.spine--featured::after {
+  content: '\2605';
+  position: absolute;
+  top: 9px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: var(--era-ink);
+  opacity: 0.55;
+  font-style: normal;
+  font-size: 17px;
+  line-height: 1;
+}
+/* When a featured spine also needs a look, its red dot sits under the star. */
+.spine--featured i {
+  top: 32px;
+}
+.spine--featured:has(i) {
+  padding-top: 54px;
+}
+.divider-card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 4px;
+  width: 78px;
+  height: 214px;
+  padding: 26px 6px 0;
+  margin-left: 4px;
+  border: var(--border) solid var(--edge);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: var(--card);
+  color: var(--ink);
+  text-align: center;
+  text-decoration: none;
+  scroll-snap-align: start;
+}
+.divider-card strong {
+  font: 800 italic 1.5rem/1 var(--font-display);
+  text-transform: uppercase;
+}
+.divider-card span {
+  font-size: 0.85rem;
+  color: var(--mute);
+}
+.shelf-row {
+  margin: 0 0 18px;
+}
+.shelf-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 6px;
+}
+.shelf-head a {
+  font: 800 italic 1.4rem/1.1 var(--font-display);
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.feature-toggle {
+  margin: 4px 0 6px;
+}
+.feature-toggle[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+/* On the shelf every spine shows: rows wrap like a box seen from above, row after row. */
+.longbox--shelf {
+  height: auto;
+  flex-wrap: wrap;
+  row-gap: 0;
+  overflow-x: visible;
+  padding-bottom: 0;
+}
+.longbox--shelf .spine {
+  border-bottom: var(--border) solid var(--edge);
+  margin-bottom: 10px;
+}
 .back-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 12px;
 }
