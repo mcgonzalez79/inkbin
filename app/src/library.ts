@@ -4,12 +4,14 @@
 import { listBoxes } from './collection';
 import type { SavedIssue } from './lookup';
 import {
+  detailsWithRun,
   formFields,
   groupSeries,
   issueFields,
   manualDetails,
   nextYearSource,
   parseValue,
+  relinkFields,
   toComic,
   type Comic,
   type ComicFields,
@@ -242,4 +244,45 @@ export async function deleteComic(c: Comic) {
   const { error } = await supabase!.from('copies').delete().eq('id', c.id);
   if (error) throw new Error(`Could not delete the comic: ${error.message}`);
   if (c.ownPhoto && c.photoPath) await supabase!.storage.from('photos').remove([c.photoPath]);
+}
+
+// ---------------------------------------------------------------- runs and years (milestone 6)
+
+/** Saves a change to many copies, a few at a time. Returns how many saved; throws after the rest are tried. */
+export async function updateCopies(changes: Array<{ id: number; row: Record<string, unknown> }>): Promise<number> {
+  let saved = 0;
+  let failure = '';
+  for (let i = 0; i < changes.length; i += 6) {
+    const results = await Promise.all(
+      changes.slice(i, i + 6).map(({ id, row }) => supabase!.from('copies').update(row).eq('id', id)),
+    );
+    for (const r of results) {
+      if (r.error) failure ||= r.error.message;
+      else saved++;
+    }
+  }
+  if (failure) throw new Error(`Saved ${saved} of ${changes.length}. The rest failed: ${failure}`);
+  return saved;
+}
+
+/** Puts comics in other runs, as typed (Sort into runs, or Keep it as typed). */
+export async function saveRuns(changes: Array<{ comic: Comic; run: string }>): Promise<number> {
+  const rows = changes.map(({ comic, run }) => {
+    const manual_details = detailsWithRun(comic, run);
+    if (!manual_details && !comic.issueId) throw new Error(`${comic.series || 'A comic'} #${comic.issue} needs a series or a run.`);
+    return { id: comic.id, row: { manual_details } };
+  });
+  return updateCopies(rows);
+}
+
+/** Moves a comic to another database issue: the same comic, found in the right run. */
+export async function relinkCopy(c: Comic, issue: SavedIssue) {
+  const link = linkFromLookup(issue);
+  const row: Record<string, unknown> = { issue_id: link.id, found_in_database: true, ...relinkFields(c, link.fields) };
+  if (!c.ownPhoto) row.photo_source = link.hasCover ? 'stock_cover' : null;
+  const { error } = await supabase!.from('copies').update(row).eq('id', c.id);
+  if (error) throw new Error(`Could not move ${c.series} #${c.issue}: ${error.message}`);
+  await supabase!
+    .from('user_series')
+    .upsert({ series_id: link.seriesId }, { onConflict: 'user_id,series_id', ignoreDuplicates: true });
 }

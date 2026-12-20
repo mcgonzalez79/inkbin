@@ -5,8 +5,15 @@ import {
   groupSeries,
   issueGrid,
   issueNumber,
+  detailsWithRun,
+  knownRuns,
+  largestGap,
   manualDetails,
   matches,
+  relinkFields,
+  runHint,
+  suggestRuns,
+  yearChange,
   lookCounts,
   missingFor,
   reviewOrder,
@@ -194,4 +201,87 @@ test('needs a look counts and review order', () => {
   assert.equal(counts.singles, 2);
   assert.equal(counts.suggested, 2);
   assert.equal(counts.years, 2); // Saga's typed comic and the Unidentified pair have no checked year
+});
+
+// ---------------------------------------------------------------- milestone 6: runs and years
+
+const typedComic = (series: string, run: string, n: string, year?: string) =>
+  toComic(copy({ manual_details: { series, run, issue: n, ...(year ? { year } : {}) }, year_source: year ? 'owner' : null }));
+
+test('Sort into runs is offered for another run of the title, or a big gap in a typed series', () => {
+  assert.deepEqual(largestGap([1, 2, 15, 16]), [2, 15, 12]);
+  assert.equal(largestGap([1, 2, 3]), null);
+
+  // Two runs of Wolverine owned.
+  const w20 = typedComic('Wolverine', '2020', '1');
+  const w24 = typedComic('Wolverine', '2024', '1');
+  let list = groupSeries([w20, w24], new Map());
+  const s20 = list.find((s) => s.run === '2020')!;
+  assert.match(runHint(s20, list)!, /Wolverine \(2024\)/);
+  assert.deepEqual(knownRuns('wolverine', list), ['2020', '2024']);
+
+  // One typed run with 10+ issues missing in the middle.
+  const xs = ['1', '2', '3', '30', '31'].map((n) => typedComic('X-Force', '', n));
+  list = groupSeries(xs, new Map());
+  assert.match(runHint(list[0], list)!, /26 issues missing between #3 and #30/);
+  // A smaller gap is just missing issues.
+  list = groupSeries(['1', '2', '9'].map((n) => typedComic('X-Force', '', n)), new Map());
+  assert.equal(runHint(list[0], list), null);
+
+  // A database series is already known to be one run, gap or not.
+  list = groupSeries(['1', '40'].map((n) => toComic(copy({ issue: issue(n) }))), new Map());
+  assert.equal(runHint(list[0], list), null);
+  // Unless comics typed by hand joined it.
+  list = groupSeries([toComic(copy({ issue: issue('1') })), typedComic('Incredible Hulk', '1968', '40')], new Map());
+  assert.equal(list.length, 1);
+  assert.match(runHint(list[0], list)!, /38 issues missing/);
+});
+
+test('suggested runs split at the gap and use each part\'s earliest year', () => {
+  const a = [typedComic('X-Force', '', '1', '1991'), typedComic('X-Force', '', '2', '1991'), typedComic('X-Force', '', '20', '1993')];
+  const b = [typedComic('X-Force', '', '1', '2004'), typedComic('X-Force', '', '2', '2004')];
+  // No gap, no split (duplicate #1s are left to the owner).
+  assert.equal(suggestRuns([...a.slice(0, 2), ...b]).size, 0);
+  const split = suggestRuns([a[0], a[1], typedComic('X-Force', '', '40', '2008'), typedComic('X-Force', '', '41')]);
+  assert.deepEqual([...split.values()], ['1991', '1991', '2008', '2008']);
+  // A part with no year gets nothing.
+  const partial = suggestRuns([a[0], typedComic('X-Force', '', '40')]);
+  assert.deepEqual([...partial.values()], ['1991']);
+});
+
+test('a run change is a per-copy override for database comics', () => {
+  const db = toComic(copy({ issue: issue('181') }));
+  assert.deepEqual(detailsWithRun(db, '1999'), { run: '1999' });
+  // Back to the database's own run: no override left.
+  assert.equal(detailsWithRun(toComic(copy({ issue: issue('181'), manual_details: { run: '1999' } })), '1968'), null);
+  const typed = typedComic('Saga', '', '1');
+  assert.deepEqual(detailsWithRun(typed, '2012'), { series: 'Saga', run: '2012', issue: '1' });
+  // The moved comic joins the database series it now names.
+  const moved = toComic(copy({ manual_details: { series: 'Incredible Hulk', run: '1968', issue: '200' } }));
+  const list = groupSeries([db, moved], new Map());
+  assert.equal(list.length, 1);
+});
+
+test('moving a comic to the right run keeps what the owner typed', () => {
+  const c = typedComic('Wolverine', '', '3', '2021');
+  const fields = { series: 'Wolverine', run: '2020', issue: '3', publisher: 'Marvel', year: '2020', cover_date: 'OCT 2020', variant: '', genres: 'Superhero', characters: 'Wolverine' };
+  const r = relinkFields(c, fields);
+  // The owner's typed year stays; series, run and issue come from the match.
+  assert.deepEqual(r.manual_details, { year: '2021' });
+  assert.equal(r.year_source, 'owner');
+  const plain = relinkFields(typedComic('Wolverine', '', '3'), fields);
+  assert.equal(plain.manual_details, null);
+  assert.equal(plain.year_source, 'database');
+});
+
+test('year review saves a typed or checked year, and nothing else', () => {
+  const guessed = toComic(copy({ issue: issue('181', { year: null }), manual_details: { year: '1974' }, year_source: 'unverified' }));
+  assert.equal(yearChange(guessed, '1974', false), null);
+  assert.equal(yearChange(guessed, '', true), null);
+  assert.equal(yearChange(guessed, '74', true), null);
+  assert.deepEqual(yearChange(guessed, '1974', true), { manual_details: { year: '1974' }, year_source: 'owner' });
+  assert.equal(yearChange(guessed, '1975', false)!.year_source, 'owner');
+  const noYear = toComic(copy({ issue: issue('182', { year: 1974 }), year_source: null }));
+  // The database's own year: verified as from the database, with no override.
+  assert.deepEqual(yearChange(noYear, '1974', true), { manual_details: null, year_source: 'database' });
 });
