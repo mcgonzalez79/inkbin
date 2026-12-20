@@ -183,8 +183,7 @@ a {
 
 .header {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 12px;
   margin: calc(-1 * max(16px, env(safe-area-inset-top))) -16px 20px;
   padding: max(16px, env(safe-area-inset-top)) 16px 16px;
@@ -198,15 +197,25 @@ a {
 .demo-banner + .header {
   margin-top: -12px;
 }
+.header-top,
+.header-bottom {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.header-top {
+  align-items: flex-start;
+}
+.header-bottom {
+  align-items: center;
+}
 .header .count {
   color: var(--mute);
-  margin: 16px 0 0;
+  margin: 0;
+  min-width: 0;
 }
-.header-side {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 12px;
+.header-links {
+  flex: none;
 }
 
 .sticker {
@@ -1705,9 +1714,16 @@ a.sticker {
   text-decoration: none;
 }
 .header-links {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 6px;
+}
+.btn--icon {
+  min-width: 40px;
+  padding: 4px 8px;
+}
+.btn--icon svg {
+  display: block;
 }
 .header-links .btn--small {
   padding: 4px 8px;
