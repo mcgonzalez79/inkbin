@@ -7,11 +7,14 @@ import {
   issueNumber,
   manualDetails,
   matches,
+  lookCounts,
   missingFor,
+  reviewOrder,
   nextYearSource,
   NO_FILTERS,
   runMap,
   searchTokens,
+  suggestGoal,
   toComic,
   yearNote,
   type CopyRow,
@@ -152,4 +155,43 @@ test('year sources', () => {
   assert.equal(nextYearSource({ year: '1980' }, guessed, '', true), 'owner');
   assert.equal(yearNote({ year: 1980, yearSource: 'unverified', yearGuess: null }), 'Year not verified. Claude\u2019s guess: 1980.');
   assert.equal(yearNote({ year: null, yearSource: null, yearGuess: null }), 'No year yet.');
+});
+
+test('suggested collecting goals', () => {
+  const base = { key: 's:1', goal: null, total: 0, endYear: 0 } as const;
+  const run = (nums: number[], extra: Partial<{ total: number; endYear: number; goal: 'full_run' | null; key: string }> = {}) =>
+    suggestGoal({ ...base, owned: nums, comics: nums.map(() => ({}) as never), ...extra });
+  // Half or more of the run.
+  assert.equal(run([1, 4, 9], { total: 6 })?.goal, 'full_run');
+  // 5+ issues, mostly unbroken.
+  assert.equal(run([10, 11, 12, 14, 15], { total: 400 })?.goal, 'full_run');
+  // 2+ of a short finished series.
+  assert.equal(run([2, 5], { total: 12, endYear: 1990 })?.goal, 'full_run');
+  assert.equal(run([2, 5], { total: 12 })?.goal, undefined);
+  // #1 plus several more.
+  assert.equal(run([1, 40, 90, 200], { total: 400 })?.goal, 'full_run');
+  // One comic, or a few scattered in a long run.
+  assert.equal(run([181], { total: 474 })?.goal, 'just_what_i_have');
+  assert.equal(run([3, 90, 200], { total: 474 })?.goal, 'just_what_i_have');
+  assert.equal(run([3, 90, 200])?.goal, 'just_what_i_have');
+  // In between: no guess.
+  assert.equal(run([3, 7, 15, 30, 44, 60], { total: 474 }), null);
+  // Never for a series with a goal, or for Unidentified.
+  assert.equal(run([181], { goal: 'full_run' }), null);
+  assert.equal(run([181], { key: 'm:|' }), null);
+});
+
+test('needs a look counts and review order', () => {
+  const newer = toComic(copy({ manual_details: { barcode: '1', reason: 'not_found' }, needs_review: true, added_at: '2026-12-20T00:00:00Z' }));
+  const older = toComic(copy({ manual_details: { barcode: '2', reason: 'not_found' }, needs_review: true, added_at: '2026-12-18T00:00:00Z' }));
+  const hulk181 = toComic(copy({ issue: issue('181') }));
+  const saga = toComic(copy({ manual_details: { series: 'Saga', run: '2012', issue: '1' }, year_source: null }));
+  const comics = [newer, older, hulk181, saga];
+  assert.deepEqual(reviewOrder(comics).map((c) => c.id), [older.id, newer.id]);
+  const counts = lookCounts({ comics, series: groupSeries(comics, new Map()) });
+  assert.equal(counts.review, 2);
+  assert.equal(counts.noGoal, 2); // Hulk and Saga; Unidentified doesn't count
+  assert.equal(counts.singles, 2);
+  assert.equal(counts.suggested, 2);
+  assert.equal(counts.years, 2); // Saga's typed comic and the Unidentified pair have no checked year
 });

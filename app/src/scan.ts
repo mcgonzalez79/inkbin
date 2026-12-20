@@ -3,7 +3,9 @@
 // Each read beeps, buzzes and shows a toast, and is queued for a background lookup.
 
 import { DuplicateGuard, describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode';
-import { listBoxes, missingChanges, type Box } from './collection';
+import { listBoxes, missingChanges, seriesWithoutGoal, type Box } from './collection';
+import type { HomeAction } from './home';
+import { plural } from './model';
 import { decode, readAddOnNear, warmUpDecoder } from './decoder';
 import { h } from './dom';
 import {
@@ -137,7 +139,10 @@ function cameraProblem(e: unknown): string {
   return `The camera could not start${e instanceof Error ? `: ${e.message}` : '.'}`;
 }
 
-export async function scanScreen(root: HTMLElement, back: () => void) {
+/** Back to home, optionally opening the review queue or the goal sheet there. */
+export type Back = (next?: HomeAction) => void;
+
+export async function scanScreen(root: HTMLElement, back: Back) {
   warmUpDecoder();
   const sound = beeper();
   const picker = await boxPicker();
@@ -166,7 +171,7 @@ export async function scanScreen(root: HTMLElement, back: () => void) {
       h(
         'header',
         { class: 'screen-header' },
-        h('button', { class: 'btn', type: 'button', onclick: back }, '\u2190 Back'),
+        h('button', { class: 'btn', type: 'button', onclick: () => back() }, '\u2190 Back'),
         h('h2', {}, 'Scan barcodes'),
       ),
       h(
@@ -200,7 +205,7 @@ async function runSession(
   root: HTMLElement,
   boxId: number | null,
   sound: ReturnType<typeof beeper>,
-  back: () => void,
+  back: Back,
   failed: (message: string) => void,
 ) {
   const session = newSession();
@@ -450,11 +455,40 @@ async function runSession(
 }
 
 /** End of a session: what was added, what needs review, and how missing counts changed. */
-export async function summaryScreen(root: HTMLElement, session: string, setAside: number, back: () => void) {
+export async function summaryScreen(root: HTMLElement, session: string, setAside: number, back: Back) {
   const body = h('div', { class: 'card summary' });
   const list = h('ul', { class: 'scan-list' });
   const missing = h('div', {});
+  // Once every lookup is in: review what needs it, then goals for series that came in without one.
+  const next = h('div', { class: 'summary-next' });
   let missingDone = false;
+  let noGoal: string[] = [];
+  const leave = (action?: HomeAction) => {
+    stop();
+    back(action);
+  };
+  const drawNext = (toReview: number) => {
+    const parts: Node[] = [];
+    if (toReview) {
+      parts.push(
+        h(
+          'button',
+          { class: 'btn btn--primary btn--block', type: 'button', onclick: () => leave({ review: true }) },
+          `Review ${plural(toReview, 'comic')} now`,
+        ),
+      );
+    }
+    if (noGoal.length) {
+      parts.push(
+        h(
+          'button',
+          { class: `btn btn--block${toReview ? '' : ' btn--primary'}`, type: 'button', onclick: () => leave({ goals: noGoal }) },
+          `Choose goals for ${noGoal.length} new series`,
+        ),
+      );
+    }
+    next.replaceChildren(...parts);
+  };
 
   const render = () => {
     const mine = sessionItems(session);
@@ -486,6 +520,7 @@ export async function summaryScreen(root: HTMLElement, session: string, setAside
         : '',
       missing,
     );
+    if (!pending.length) drawNext(copies('review') + copies('unknown'));
     list.replaceChildren(...mine.slice().reverse().map((i) => itemRow(i)));
 
     if (!pending.length && !missingDone) {
@@ -502,6 +537,12 @@ export async function summaryScreen(root: HTMLElement, session: string, setAside
           );
         })
         .catch((e) => console.warn('missing counts failed', e));
+      void seriesWithoutGoal(seriesIds)
+        .then((ids) => {
+          noGoal = ids.map((id) => `s:${id}`);
+          drawNext(copies('review') + copies('unknown'));
+        })
+        .catch((e) => console.warn('goal check failed', e));
     }
   };
   const stop = onQueueChange(() => {
@@ -515,13 +556,14 @@ export async function summaryScreen(root: HTMLElement, session: string, setAside
       'main',
       {},
       body,
+      next,
       h(
         'div',
         { class: 'actions' },
         h(
           'button',
           {
-            class: 'btn btn--primary btn--block',
+            class: 'btn btn--block',
             type: 'button',
             onclick: () => {
               stop();
@@ -535,10 +577,7 @@ export async function summaryScreen(root: HTMLElement, session: string, setAside
           {
             class: 'btn btn--block',
             type: 'button',
-            onclick: () => {
-              stop();
-              back();
-            },
+            onclick: () => leave(),
           },
           'Done',
         ),

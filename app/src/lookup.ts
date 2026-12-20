@@ -293,7 +293,7 @@ export function lookupScreen(root: HTMLElement, back: () => void) {
     h(
       'header',
       { class: 'screen-header' },
-      h('button', { class: 'btn', type: 'button', onclick: back }, '\u2190 Back'),
+      h('button', { class: 'btn', type: 'button', onclick: () => back() }, '\u2190 Back'),
       h('h2', {}, 'Look up a comic'),
     ),
     h('main', {}, form, results),

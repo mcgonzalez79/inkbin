@@ -4,12 +4,14 @@
 
 import { comicTitle, editComic, showComic, thumb, type ComicContext } from './comic';
 import { h } from './dom';
-import { loadLibrary, setGoal, signComics, type Library } from './library';
+import { confirmAllReviews, loadLibrary, setGoal, setGoals, signComics, type Library } from './library';
+import { goalSheet, startReview } from './review';
 import {
   filterOptions,
   filtersActive,
   FILTER_FIELDS,
   issueGrid,
+  lookCounts,
   matches,
   money,
   NO_FILTERS,
@@ -37,7 +39,12 @@ export const ERA_LABELS: Array<[Era, string]> = [
 const eraVar = (e: Era) => `var(--era-${e})`;
 const PAGE = 5;
 
+/** Something to open once home has loaded, for example after a scan. */
+export type HomeAction = { review: true } | { goals: string[] };
+
 export interface HomeHooks {
+  /** Opens the review queue or the goal sheet as soon as the collection loads. */
+  next?: HomeAction;
   userId: string;
   /** The header, the Add comics button and anything else drawn above the screen. */
   top: (lib: Library) => Array<Node | string>;
@@ -81,7 +88,17 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       return;
     }
     await draw();
+    if (pending) {
+      const action = pending;
+      pending = null;
+      if ('review' in action) openReview();
+      else void openGoals(lib.series.filter((s) => action.goals.includes(s.key)), 'These series came in with your scan and have no collecting goal yet.');
+    }
   }
+  let pending: HomeAction | null = hooks.next ?? null;
+
+  const openReview = () => startReview(ctx, () => lib?.comics ?? []);
+  const openGoals = (list: Series[], intro?: string) => goalSheet({ series: list, changed: reload, intro });
 
   let stopped = false;
   async function draw() {
@@ -133,7 +150,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     }
 
     const sorted = sortSeries(lib.series, state.sort);
-    if (!searching) out.push(longBox(sorted));
+    if (!searching) out.push(tray(lib), longBox(sorted));
     out.push(searchBar(lib));
 
     if (searching) {
@@ -160,6 +177,80 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       out.push(h('section', { class: 'section' }, h('h2', {}, 'All series'), ...items.map(seriesCard), nav));
     }
     return out;
+  }
+
+  // ---------------------------------------------------------------- needs a look
+
+  let confirmArmed = false;
+  function tray(lib: Library): Node | string {
+    const n = lookCounts(lib);
+    if (!n.review && !n.noGoal && !n.years) return '';
+    const error = h('p', { class: 'error', role: 'alert' });
+    error.hidden = true;
+    const fail = (e: unknown) => {
+      error.textContent = e instanceof Error ? e.message : 'Something went wrong.';
+      error.hidden = false;
+    };
+    const line = (text: string, ...buttons: Node[]) =>
+      h('div', { class: 'tray-line' }, h('span', {}, text), h('div', { class: 'tray-buttons' }, ...buttons));
+    const button = (label: string, onclick: (e: Event) => void, primary = false) =>
+      h('button', { class: `btn btn--small${primary ? ' btn--primary' : ''}`, type: 'button', onclick }, label);
+
+    const lines: Node[] = [];
+    if (n.review) {
+      const confirm = button(confirmArmed ? `Tap again to confirm all ${n.review}` : 'Confirm all as they are', async (e) => {
+        if (!confirmArmed) {
+          confirmArmed = true;
+          (e.currentTarget as HTMLButtonElement).textContent = `Tap again to confirm all ${n.review}`;
+          return;
+        }
+        confirmArmed = false;
+        (e.currentTarget as HTMLButtonElement).disabled = true;
+        try {
+          await confirmAllReviews();
+          await reload();
+        } catch (err) {
+          fail(err);
+        }
+      });
+      lines.push(line(`${plural(n.review, 'comic')} to review`, button('Review', openReview, true), confirm));
+    }
+    if (n.noGoal) {
+      const named = lib.series.filter((s) => !s.goal && s.key !== 'm:|');
+      const buttons = [button('Choose goals', () => void openGoals(named), true)];
+      if (n.singles) {
+        buttons.push(
+          button(`${n.singles === 1 ? 'Series' : `${n.singles} series`} with one comic: just what I have`, async (e) => {
+            (e.currentTarget as HTMLButtonElement).disabled = true;
+            try {
+              await setGoals(named.filter((s) => s.comics.length === 1).map((s) => ({ series: s, goal: 'just_what_i_have' as const })));
+              await reload();
+            } catch (err) {
+              fail(err);
+            }
+          }),
+        );
+      }
+      lines.push(
+        line(
+          `${n.noGoal} series without a collecting goal${n.suggested ? `, ${n.suggested} with a suggestion ready` : ''}`,
+          ...buttons,
+        ),
+      );
+    }
+    if (n.years) {
+      lines.push(
+        line(
+          `${n.years} series with years to check`,
+          button('Show them', () => {
+            state.filters = { ...NO_FILTERS, years: true };
+            filtersOpen = true;
+            void draw();
+          }),
+        ),
+      );
+    }
+    return h('section', { class: 'section tray', 'aria-label': 'Needs a look' }, h('h2', {}, 'Needs a look'), ...lines, error);
   }
 
   function clearSearch() {

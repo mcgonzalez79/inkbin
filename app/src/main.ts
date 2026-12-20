@@ -11,7 +11,7 @@ import { lookupScreen } from './lookup';
 import { photoScanScreen } from './photoscan';
 import { onQueueChange, pendingCount, queueItems, queuePause, retryAll, startQueue, stopQueue } from './queue';
 import { scanScreen } from './scan';
-import { collectionScreen } from './home';
+import { collectionScreen, type HomeAction } from './home';
 import { money, plural } from './model';
 import { applyTheme, settingsPage, type Theme } from './settings';
 import { configProblem, supabase, supabaseUrl } from './supabase';
@@ -147,10 +147,12 @@ function addSheet(go: Record<'scan' | 'photo' | 'type' | 'hand', () => void>) {
 
 let current: ReturnType<typeof collectionScreen> | null = null;
 
-async function home(session: Session) {
+async function home(session: Session, next?: HomeAction) {
   startQueue(session.user.id);
   current?.stop();
-  const goHome = () => void home(session);
+  // Screens hand back an action (review, goals) or nothing; a stray click event counts as nothing.
+  const goHome = (action?: HomeAction) =>
+    void home(session, action && typeof action === 'object' && ('review' in action || 'goals' in action) ? action : undefined);
   const { data: settings } = await supabase!
     .from('user_settings')
     .select('account_type, theme')
@@ -218,6 +220,7 @@ async function home(session: Session) {
 
   const screen = collectionScreen(root, {
     userId: session.user.id,
+    next,
     settings: (lib, changed) =>
       settingsPage({
         lib,

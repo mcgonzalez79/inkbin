@@ -5,7 +5,7 @@ import { describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode
 import { decode, readAddOnNear, warmUpDecoder, type DecodedBarcode } from './decoder';
 import { h } from './dom';
 import { enqueue } from './queue';
-import { boxPicker, summaryScreen } from './scan';
+import { boxPicker, summaryScreen, type Back } from './scan';
 
 interface Found {
   code: DecodedBarcode;
@@ -62,7 +62,7 @@ function markUp(canvas: HTMLCanvasElement, found: Found[]) {
   });
 }
 
-export async function photoScanScreen(root: HTMLElement, back: () => void) {
+export async function photoScanScreen(root: HTMLElement, back: Back) {
   warmUpDecoder();
   const picker = await boxPicker();
   const results = h('section', { class: 'results', 'aria-live': 'polite' });
@@ -217,7 +217,7 @@ export async function photoScanScreen(root: HTMLElement, back: () => void) {
     h(
       'header',
       { class: 'screen-header' },
-      h('button', { class: 'btn', type: 'button', onclick: back }, '\u2190 Back'),
+      h('button', { class: 'btn', type: 'button', onclick: () => back() }, '\u2190 Back'),
       h('h2', {}, 'Barcode photo'),
     ),
     h(
