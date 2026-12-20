@@ -237,6 +237,8 @@ export interface Series {
   /** Issues in the full run: the owner's count, else the database's. 0 = unknown. */
   total: number;
   dbTotal: number;
+  /** The year the database says the run ended, or 0 when it is ongoing or not known. */
+  endYear: number;
   missing: Array<[number, number]>;
   missingCount: number;
   /** Lowest to highest issue the missing count spans (0 when not counted). */
@@ -351,6 +353,7 @@ export function groupSeries(
       goalAsked: !!g,
       total,
       dbTotal,
+      endYear: db?.end_year ?? 0,
       missing: m.missing,
       missingCount: m.count,
       span: m.span,
@@ -375,6 +378,67 @@ export const seriesYears = (s: Pick<Series, 'firstYear' | 'lastYear'>) =>
   s.firstYear ? (s.lastYear && s.lastYear !== s.firstYear ? `${s.firstYear}\u2013${s.lastYear}` : String(s.firstYear)) : '';
 
 export const rangeText = (r: Array<[number, number]>) => r.map(([a, b]) => (a === b ? `#${a}` : `#${a}\u2013${b}`)).join(', ');
+
+// ---------------------------------------------------------------- suggested goals
+
+export interface GoalSuggestion {
+  goal: Exclude<Goal, null>;
+  /** Why, in a sentence that follows "Suggested: Full run, because". */
+  why: string;
+}
+
+/**
+ * Guesses a collecting goal from what the owner has (rules approved by matt, 2026-12-19).
+ * Full run: half or more of the run, or 5+ issues in a mostly unbroken stretch, or 2+ of a
+ * short finished series (12 issues or fewer), or #1 plus several more. Just what I have: one
+ * comic, or a few scattered issues of a long run. Otherwise no suggestion. Only for series
+ * with no goal yet: a goal the owner set is never second-guessed.
+ */
+export function suggestGoal(
+  s: Pick<Series, 'key' | 'goal' | 'owned' | 'comics' | 'total' | 'endYear'>,
+): GoalSuggestion | null {
+  if (s.goal || s.key === 'm:|') return null;
+  const owned = s.owned;
+  const n = owned.length;
+  const total = s.total;
+  if (total > 0 && n >= 2 && n * 2 >= total) {
+    return { goal: 'full_run', why: `you have ${n} of its ${total} issues` };
+  }
+  if (n >= 5) {
+    const span = owned[n - 1] - owned[0] + 1;
+    if (n / span >= 0.8) return { goal: 'full_run', why: `you have ${n} issues in a mostly unbroken stretch, #${owned[0]} to #${owned[n - 1]}` };
+  }
+  if (n >= 2 && total > 0 && total <= 12 && s.endYear) {
+    return { goal: 'full_run', why: `it\u2019s a short finished series of ${total} issues and you have ${n}` };
+  }
+  if (owned[0] === 1 && n >= 4) {
+    return { goal: 'full_run', why: `you have #1 and ${n - 1} more` };
+  }
+  if (s.comics.length === 1) return { goal: 'just_what_i_have', why: 'you have one comic from it' };
+  if (n <= 4 && (total === 0 || total >= 25)) {
+    return {
+      goal: 'just_what_i_have',
+      why: total ? `you have a few scattered issues of a ${total}-issue run` : 'you have a few scattered issues',
+    };
+  }
+  return null;
+}
+
+/** What the Needs a look tray lists. */
+export function lookCounts(lib: { comics: Comic[]; series: Series[] }) {
+  const named = lib.series.filter((s) => s.key !== 'm:|');
+  return {
+    review: lib.comics.filter((c) => c.needsReview).length,
+    noGoal: named.filter((s) => !s.goal).length,
+    singles: named.filter((s) => !s.goal && s.comics.length === 1).length,
+    suggested: named.filter((s) => suggestGoal(s)).length,
+    years: lib.series.filter((s) => s.yearsToCheck > 0).length,
+  };
+}
+
+/** The review queue's order: oldest first. */
+export const reviewOrder = (comics: Comic[]) =>
+  comics.filter((c) => c.needsReview).sort((a, b) => a.addedAt - b.addedAt || a.id - b.id);
 
 // ---------------------------------------------------------------- the issue grid
 

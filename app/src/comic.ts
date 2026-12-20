@@ -154,9 +154,49 @@ const LABELS: Array<[keyof ComicFields, string, Record<string, string>?]> = [
   ['notes', 'Notes'],
 ];
 
-/** Edit an existing comic, or add one by hand when c is null. */
-export function editComic(c: Comic | null, ctx: ComicContext) {
-  const { dialog, close } = openSheet(c ? `Edit ${comicTitle(c)}` : 'Add by hand');
+/** How a review step ended. */
+export type ReviewOutcome = 'confirmed' | 'skipped' | 'deleted' | 'stop';
+
+/** The review queue drives the edit sheet one comic at a time. */
+export interface ReviewStep {
+  /** "3 of 12" */
+  position: string;
+  /** Called once, after the sheet has closed (and, for confirmed or deleted, after the reload). */
+  done: (outcome: ReviewOutcome) => void;
+}
+
+/** What a scanned comic waiting for review kept from its barcode scan. */
+interface ReviewNote {
+  barcode?: string;
+  reason?: 'not_found' | 'several_matches';
+  choices?: Array<{ source: Candidate['source']; id: number; label: string; image: string | null }>;
+}
+
+function choiceButton(image: string | null, title: string, sub: string, onclick: () => void) {
+  return h(
+    'button',
+    { class: 'choice', type: 'button', onclick },
+    image
+      ? h('img', { class: 'cover', src: image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })
+      : h('div', { class: 'cover cover--none' }, 'No cover'),
+    h('span', { class: 'choice-title' }, title),
+    sub ? h('span', { class: 'muted' }, sub) : '',
+  );
+}
+
+/** Edit an existing comic, or add one by hand when c is null. With review, it is one step of the review queue. */
+export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewStep) {
+  const { dialog, close } = openSheet(review ? `Review ${review.position}` : c ? `Edit ${comicTitle(c)}` : 'Add by hand');
+  // A review step reports back exactly once, however the sheet closes (a button, Esc, or a tap outside).
+  let outcome: ReviewOutcome | null = null;
+  const finish = (o: ReviewOutcome) => {
+    if (outcome) return;
+    outcome = o;
+    review?.done(o);
+  };
+  dialog.addEventListener('close', () => {
+    if (!outcome) finish('stop');
+  });
   let linked: LinkedIssue | null = c ? linkFromComic(c) : null;
   let armed = false;
   let lastLookup = '';
@@ -196,6 +236,7 @@ export function editComic(c: Comic | null, ctx: ComicContext) {
   const save = h('button', { class: 'btn btn--primary', type: 'submit' }, 'Save comic') as HTMLButtonElement;
   const del = h('button', { class: 'btn btn--danger', type: 'button' }, 'Delete') as HTMLButtonElement;
   del.hidden = !c;
+  if (review) save.textContent = 'Confirm and next';
 
   const values = (): ComicFields => {
     const out = {} as ComicFields;
@@ -282,14 +323,11 @@ export function editComic(c: Comic | null, ctx: ComicContext) {
             'div',
             { class: 'choices' },
             ...r.choices.map((ch: Candidate) =>
-              h(
-                'button',
-                { class: 'choice', type: 'button', onclick: () => void lookup({ pick: { source: ch.source, id: ch.id } }) },
-                ch.image
-                  ? h('img', { class: 'cover', src: ch.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })
-                  : h('div', { class: 'cover cover--none' }, 'No cover'),
-                h('span', { class: 'choice-title' }, `${ch.series}${ch.startYear ? ` (${ch.startYear})` : ch.volume ? ` (Vol. ${ch.volume})` : ''} #${ch.number}`),
-                h('span', { class: 'muted' }, [ch.publisher, ch.coverDate].filter(Boolean).join(' \u00b7 ')),
+              choiceButton(
+                ch.image,
+                `${ch.series}${ch.startYear ? ` (${ch.startYear})` : ch.volume ? ` (Vol. ${ch.volume})` : ''} #${ch.number}`,
+                [ch.publisher, ch.coverDate].filter(Boolean).join(' \u00b7 '),
+                () => void lookup({ pick: { source: ch.source, id: ch.id } }),
               ),
             ),
           ),
@@ -335,6 +373,32 @@ export function editComic(c: Comic | null, ctx: ComicContext) {
   }
   if (c && linked) showLinked(null);
 
+  // A scanned comic waiting for review: say why, and offer the matches the barcode found.
+  const note = (c?.manual ?? {}) as ReviewNote;
+  const why: Node[] = [];
+  if (review && !linked) {
+    if (note.reason === 'several_matches' && note.choices?.length) {
+      why.push(h('p', { class: 'note' }, `Barcode ${note.barcode ?? ''} fits more than one comic. Tap the right one, or type the details.`));
+      lookupArea.replaceChildren(
+        h(
+          'div',
+          { class: 'choices' },
+          ...note.choices.map((ch) => choiceButton(ch.image, ch.label, '', () => void lookup({ pick: { source: ch.source, id: ch.id } }))),
+        ),
+      );
+    } else if (note.barcode) {
+      why.push(
+        h(
+          'p',
+          { class: 'note' },
+          `Neither Metron nor Comic Vine knew barcode ${note.barcode}. Type the series (and the issue number, if it\u2019s wrong), then Look up details. Or confirm it as it is.`,
+        ),
+      );
+    } else {
+      why.push(h('p', { class: 'note' }, 'These details are guesses until you confirm them.'));
+    }
+  }
+
   del.addEventListener('click', async () => {
     if (!c) return;
     if (!armed) {
@@ -345,8 +409,10 @@ export function editComic(c: Comic | null, ctx: ComicContext) {
     del.disabled = true;
     try {
       await deleteComic(c);
+      outcome = 'deleted';
       close();
       await ctx.changed();
+      review?.done('deleted');
     } catch (e) {
       message.textContent = e instanceof Error ? e.message : 'Could not delete it.';
       message.hidden = false;
@@ -364,8 +430,10 @@ export function editComic(c: Comic | null, ctx: ComicContext) {
         message.hidden = true;
         try {
           const id = await saveComic({ comic: c, fields: values(), issue: linked, yearChecked: yearChecked.checked });
+          if (review) outcome = 'confirmed';
           close();
           await ctx.changed();
+          if (review) return review.done('confirmed');
           const fresh = ctx.find(id);
           if (fresh && !c) void showComic(fresh, ctx);
         } catch (err) {
@@ -375,7 +443,10 @@ export function editComic(c: Comic | null, ctx: ComicContext) {
         }
       },
     },
-    h('h2', {}, c ? 'Edit comic' : 'Add by hand'),
+    review
+      ? h('div', { class: 'review-head' }, h('h2', {}, 'Review'), h('span', { class: 'muted' }, review.position))
+      : h('h2', {}, c ? 'Edit comic' : 'Add by hand'),
+    ...why,
     c ? '' : h('p', { class: 'muted small' }, 'Type the series and issue number. The rest is filled in from Metron or Comic Vine when they know it.'),
     h(
       'div',
@@ -393,13 +464,34 @@ export function editComic(c: Comic | null, ctx: ComicContext) {
     yearBox,
     ...fields.slice(5).flat(),
     message,
-    h(
-      'div',
-      { class: 'row' },
-      save,
-      h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'),
-      del,
-    ),
+    review
+      ? h(
+          'div',
+          { class: 'row' },
+          save,
+          h(
+            'button',
+            {
+              class: 'btn',
+              type: 'button',
+              onclick: () => {
+                outcome = 'skipped';
+                close();
+                review.done('skipped');
+              },
+            },
+            'Skip',
+          ),
+          del,
+          h('button', { class: 'btn', type: 'button', onclick: close }, 'Stop'),
+        )
+      : h(
+          'div',
+          { class: 'row' },
+          save,
+          h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'),
+          del,
+        ),
   );
   dialog.append(form);
   dialog.showModal();

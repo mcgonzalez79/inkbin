@@ -77,6 +77,24 @@ export async function setGoal(s: Series, goal: Goal, count?: number | null) {
   }
 }
 
+/** Sets one goal on many series at once (Accept all suggestions, Series with one comic). */
+export async function setGoals(changes: Array<{ series: Series; goal: Exclude<Goal, null> }>) {
+  const db = changes.filter((c) => c.series.seriesId).map((c) => ({ series_id: c.series.seriesId, collecting_goal: c.goal }));
+  const typed = changes.filter((c) => !c.series.seriesId).map((c) => ({ key: c.series.key.slice(2), collecting_goal: c.goal }));
+  const results = await Promise.all([
+    db.length ? supabase!.from('user_series').upsert(db, { onConflict: 'user_id,series_id' }) : null,
+    typed.length ? supabase!.from('user_manual_series').upsert(typed, { onConflict: 'user_id,key' }) : null,
+  ]);
+  const error = results.find((r) => r?.error)?.error;
+  if (error) throw new Error(`Could not save the goals: ${error.message}`);
+}
+
+/** "Confirm all as they are": every comic waiting for review is taken as it is. */
+export async function confirmAllReviews(): Promise<void> {
+  const { error } = await supabase!.from('copies').update({ needs_review: false }).eq('needs_review', true);
+  if (error) throw new Error(`Could not confirm them: ${error.message}`);
+}
+
 // ---------------------------------------------------------------- pictures
 
 const signed = new Map<string, { url: string; until: number }>();
@@ -167,6 +185,13 @@ export interface SaveInput {
   yearChecked: boolean;
 }
 
+/** A saved comic is confirmed, so the scan's review notes (why, and the choices it found) go. The barcode stays. */
+function confirmedDetails(m: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!m) return m;
+  const { reason: _reason, choices: _choices, ...rest } = m;
+  return Object.keys(rest).length ? rest : null;
+}
+
 /** Saves the edit sheet. Returns the copy's id. */
 export async function saveComic({ comic, fields, issue, yearChecked }: SaveInput): Promise<number> {
   const db = issue?.fields ?? null;
@@ -174,7 +199,7 @@ export async function saveComic({ comic, fields, issue, yearChecked }: SaveInput
   const value = parseValue(fields.value);
   const row: Record<string, unknown> = {
     issue_id: issue?.id ?? null,
-    manual_details: manualDetails(fields, db, comic?.manual ?? {}),
+    manual_details: confirmedDetails(manualDetails(fields, db, comic?.manual ?? {})),
     found_in_database: !!issue,
     condition: fields.condition.trim() || null,
     estimated_value: value,

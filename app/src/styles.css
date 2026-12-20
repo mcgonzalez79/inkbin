@@ -1346,3 +1346,63 @@ input[type='checkbox'] {
 a.btn {
   text-decoration: none;
 }
+
+/* ---------------------------------------------------------------- milestone 5: review and goals */
+
+.tray {
+  background: var(--card);
+  border: var(--border) solid var(--line);
+  border-left: 5px solid var(--hot);
+  border-radius: var(--radius);
+  padding: 12px 14px 4px;
+}
+.tray h2 {
+  margin-bottom: 4px;
+}
+.tray-line {
+  padding: 10px 0;
+  border-top: var(--border) solid var(--line);
+}
+.tray-line:first-of-type {
+  border-top: 0;
+}
+.tray-line > span {
+  display: block;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+.tray-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.review-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.accept-all {
+  margin: 8px 0 14px;
+}
+.accept-all p {
+  margin: 4px 0 0;
+}
+.goal-top {
+  margin-top: 6px;
+  grid-template-columns: 96px 1fr;
+}
+.goal-top h3 {
+  margin: 0 0 4px;
+}
+.goal-top p {
+  margin: 0 0 4px;
+}
+.summary-next {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+}
+.summary-next:empty {
+  display: none;
+}

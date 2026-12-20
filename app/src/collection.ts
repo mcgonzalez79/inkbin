@@ -139,3 +139,15 @@ export async function missingChanges(seriesIds: number[], newCopies: Set<number>
     };
   });
 }
+
+/** Of these series, the ones the owner hasn't chosen a collecting goal for yet. */
+export async function seriesWithoutGoal(seriesIds: number[]): Promise<number[]> {
+  if (!seriesIds.length) return [];
+  const { data, error } = await supabase!
+    .from('user_series')
+    .select('series_id')
+    .in('series_id', seriesIds)
+    .is('collecting_goal', null);
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as Array<{ series_id: number }>).map((r) => r.series_id);
+}
