@@ -78,6 +78,8 @@ async function trySignIn(email: string, password: string): Promise<string | null
 }
 
 function signIn(message?: string) {
+  // Signing in always starts at home, not at the page you signed out from (Settings).
+  if (location.hash && location.hash !== '#/') history.replaceState(null, '', `${location.pathname}${location.search}`);
   const error = h('p', { class: 'error', role: 'alert' }, message ?? '');
   if (!message) error.hidden = true;
   const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true }) as HTMLInputElement;
