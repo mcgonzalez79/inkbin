@@ -75,6 +75,8 @@ export interface Comic {
   issueId: number | null;
   seriesId: number | null;
   boxId: number | null;
+  /** The name of the box it is in (filled in once the boxes load). */
+  box: string;
   /** Grouping key: "s:<series id>" for database series, "m:<title>|<run>" for typed ones. */
   key: string;
   series: string;
@@ -162,6 +164,7 @@ export function toComic(row: CopyRow): Comic {
     issueId: row.issue_id,
     seriesId: row.issue ? row.issue.series_id : null,
     boxId: row.box_id,
+    box: '',
     key: sameSeries ? `s:${row.issue!.series_id}` : `m:${manualKey(series, run)}`,
     series,
     run,
@@ -490,10 +493,11 @@ export interface Filters {
   character: string;
   condition: string;
   decade: string;
+  box: string;
   review: boolean;
   years: boolean;
 }
-export const NO_FILTERS: Filters = { genre: '', publisher: '', character: '', condition: '', decade: '', review: false, years: false };
+export const NO_FILTERS: Filters = { genre: '', publisher: '', character: '', condition: '', decade: '', box: '', review: false, years: false };
 export const filtersActive = (f: Filters) => Object.values(f).some(Boolean);
 
 export const FILTER_FIELDS: Array<[keyof Filters & string, string, (c: Comic) => string[]]> = [
@@ -502,6 +506,7 @@ export const FILTER_FIELDS: Array<[keyof Filters & string, string, (c: Comic) =>
   ['character', 'Character', (c) => c.characters],
   ['condition', 'Condition', (c) => (c.condition ? [c.condition] : [])],
   ['decade', 'Decade', (c) => (decadeOf(c) ? [decadeOf(c)] : [])],
+  ['box', 'Box', (c) => (c.box ? [c.box] : [])],
 ];
 
 export const searchTokens = (q: string) => q.toLowerCase().replace(/#/g, ' ').split(/\s+/).filter(Boolean);
@@ -773,4 +778,143 @@ export function yearChange(c: Comic, typed: string, checked: boolean) {
     manual_details: manualDetails(f, c.dbFields, c.manual),
     year_source: nextYearSource(f, c, c.dbFields?.year ?? '', checked),
   };
+}
+
+// ---------------------------------------------------------------- boxes (milestone 7)
+
+export type BoxType = 'short_box' | 'long_box' | 'inbox_bin';
+
+export interface Box {
+  id: number;
+  name: string;
+  type: BoxType;
+  location: string | null;
+  sort_order: number;
+}
+
+export const BOX_TYPES: Array<[BoxType, string]> = [
+  ['long_box', 'Long box'],
+  ['short_box', 'Short box'],
+  ['inbox_bin', 'Inbox bin'],
+];
+export const boxTypeLabel = (t: BoxType) => BOX_TYPES.find(([k]) => k === t)?.[1] ?? 'Box';
+
+/** Roughly how many bagged and boarded comics fit. The inbox bin has no limit. */
+export const BOX_HOLDS: Record<BoxType, number> = { long_box: 300, short_box: 150, inbox_bin: 0 };
+
+/** Boxes in the order the owner set, the inbox bin first. */
+export const sortBoxes = (boxes: Box[]) =>
+  [...boxes].sort(
+    (a, b) => Number(b.type === 'inbox_bin') - Number(a.type === 'inbox_bin') || a.sort_order - b.sort_order || a.id - b.id,
+  );
+
+/** The box a comic is in. A comic with no box (its box was removed outside the app) counts as in the inbox bin. */
+export const boxIdOf = (c: Pick<Comic, 'boxId'>, boxes: Box[]) =>
+  c.boxId !== null && boxes.some((b) => b.id === c.boxId) ? c.boxId : (boxes.find((b) => b.type === 'inbox_bin')?.id ?? null);
+
+/** Fills in each comic's box name. */
+export function placeComics(comics: Comic[], boxes: Box[]) {
+  const names = new Map(boxes.map((b) => [b.id, b.name]));
+  for (const c of comics) {
+    const id = boxIdOf(c, boxes);
+    c.box = id === null ? '' : (names.get(id) ?? '');
+  }
+}
+
+/** One line of a box label: a series and the issues of it in the box. */
+export interface BoxLine {
+  key: string;
+  name: string;
+  count: number;
+  issues: string;
+}
+
+export interface BoxSummary {
+  box: Box;
+  comics: Comic[];
+  value: number;
+  /** 0 to 1 for boxes with a size; null for the inbox bin. */
+  full: number | null;
+  /** What's inside, series by series, as for a label on the end of the box. */
+  lines: BoxLine[];
+}
+
+/** The order comics are filed in a box: by series, then issue. */
+export const filingOrder = (list: Comic[]) =>
+  [...list].sort(
+    (a, b) => (a.series || '~').localeCompare(b.series || '~') || a.run.localeCompare(b.run) || byIssue(a, b),
+  );
+
+export function boxLines(comics: Comic[]): BoxLine[] {
+  const groups = new Map<string, Comic[]>();
+  for (const c of filingOrder(comics)) {
+    const g = groups.get(c.key);
+    if (g) g.push(c);
+    else groups.set(c.key, [c]);
+  }
+  return [...groups].map(([key, list]) => {
+    const nums = [...new Set(list.map((c) => c.num).filter((n): n is number => n !== null))].sort((a, b) => a - b);
+    const others = [...new Set(list.filter((c) => c.num === null).map((c) => (c.issue ? `#${c.issue}` : '')).filter(Boolean))];
+    return {
+      key,
+      name: seriesName(list[0].series, list[0].run),
+      count: list.length,
+      issues: [ownedRanges(nums), ...others].filter(Boolean).join(', '),
+    };
+  });
+}
+
+export function boxSummaries(boxes: Box[], comics: Comic[]): BoxSummary[] {
+  const inside = new Map<number, Comic[]>();
+  for (const c of comics) {
+    const id = boxIdOf(c, boxes);
+    if (id === null) continue;
+    const list = inside.get(id);
+    if (list) list.push(c);
+    else inside.set(id, [c]);
+  }
+  return sortBoxes(boxes).map((box) => {
+    const list = filingOrder(inside.get(box.id) ?? []);
+    const holds = BOX_HOLDS[box.type];
+    return {
+      box,
+      comics: list,
+      value: list.reduce((s, c) => s + c.value, 0),
+      full: holds ? list.length / holds : null,
+      lines: boxLines(list),
+    };
+  });
+}
+
+/** Box label text, for Copy label. */
+export function labelText(s: BoxSummary): string {
+  const head = [s.box.name, s.box.location].filter(Boolean).join(' \u2013 ');
+  return [head, ...s.lines.map((l) => `${l.name} ${l.issues}`.trim())].join('\n');
+}
+
+/** "Long box 3" when Long box 1 and 2 exist. */
+export function nextBoxName(type: BoxType, boxes: Box[]): string {
+  const base = boxTypeLabel(type);
+  const taken = new Set(boxes.map((b) => norm(b.name)));
+  for (let n = 1; ; n++) if (!taken.has(norm(`${base} ${n}`))) return `${base} ${n}`;
+}
+
+/** New sort orders after moving a box up (-1) or down (+1). The inbox bin always stays first. */
+export function moveBox(boxes: Box[], id: number, by: -1 | 1): Array<{ id: number; sort_order: number }> {
+  const list = sortBoxes(boxes).filter((b) => b.type !== 'inbox_bin');
+  const i = list.findIndex((b) => b.id === id);
+  const j = i + by;
+  if (i < 0 || j < 0 || j >= list.length) return [];
+  [list[i], list[j]] = [list[j], list[i]];
+  return list.map((b, k) => ({ id: b.id, sort_order: k + 1 })).filter((x) => boxes.find((b) => b.id === x.id)!.sort_order !== x.sort_order);
+}
+
+/** Where a series' comics are: [box, how many], in box order. */
+export function seriesBoxes(s: Pick<Series, 'comics'>, boxes: Box[]): Array<[Box, number]> {
+  const n = new Map<number, number>();
+  for (const c of s.comics) {
+    const id = boxIdOf(c, boxes);
+    if (id !== null) n.set(id, (n.get(id) ?? 0) + 1);
+  }
+  return sortBoxes(boxes).filter((b) => n.has(b.id)).map((b) => [b, n.get(b.id)!]);
 }

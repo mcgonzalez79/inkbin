@@ -256,29 +256,37 @@ async function home(session: Session, next?: HomeAction) {
             'div',
             { class: 'header-side' },
             h('div', { class: 'sticker' }, money(total), h('small', {}, 'estimated value')),
-            h('a', { class: 'btn btn--small', href: '#/settings' }, 'Settings'),
+            h(
+              'div',
+              { class: 'header-links' },
+              h('a', { class: 'btn btn--small', href: '#/boxes' }, 'Boxes'),
+              h('a', { class: 'btn btn--small', href: '#/settings' }, 'Settings'),
+            ),
           ),
         ),
-        h(
-          'div',
-          { class: 'actions' },
-          h(
-            'button',
-            {
-              class: 'btn btn--primary btn--block btn--big',
-              type: 'button',
-              onclick: () =>
-                addSheet({
-                  scan: () => leave(() => void scanScreen(root, goHome)),
-                  photo: () => leave(() => void photoScanScreen(root, goHome)),
-                  type: () => leave(() => lookupScreen(root, goHome)),
-                  hand: () => screen.addByHand(),
-                }),
-            },
-            'Add comics',
-          ),
-          queueLine,
-        ),
+        // Settings is about the account, not the comics: no Add comics there.
+        location.hash === '#/settings'
+          ? ''
+          : h(
+              'div',
+              { class: 'actions' },
+              h(
+                'button',
+                {
+                  class: 'btn btn--primary btn--block btn--big',
+                  type: 'button',
+                  onclick: () =>
+                    addSheet({
+                      scan: () => leave(() => void scanScreen(root, goHome)),
+                      photo: () => leave(() => void photoScanScreen(root, goHome)),
+                      type: () => leave(() => lookupScreen(root, goHome)),
+                      hand: () => screen.addByHand(),
+                    }),
+                },
+                'Add comics',
+              ),
+              queueLine,
+            ),
       ];
     },
   });
