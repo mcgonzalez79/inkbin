@@ -1073,6 +1073,14 @@ a {
 .seg .btn:last-child {
   border-radius: 0 var(--radius) var(--radius) 0;
 }
+.seg .btn:focus-visible {
+  outline-offset: -5px;
+  position: relative;
+  z-index: 1;
+}
+.sheet:focus {
+  outline: none;
+}
 .seg .btn[aria-pressed='true'] {
   background: var(--ink);
   color: var(--bg);

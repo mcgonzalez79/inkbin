@@ -252,6 +252,7 @@ export async function goalSheet({ series, changed, intro }: GoalSheetOptions) {
       ),
     );
     update();
+    if (dialog.open) dialog.focus();
   };
 
   async function acceptAll(button: HTMLButtonElement) {
@@ -285,5 +286,8 @@ export async function goalSheet({ series, changed, intro }: GoalSheetOptions) {
   };
 
   render();
+  // Start with nothing focused, so the phone doesn't ring the first button as if it were chosen.
+  dialog.tabIndex = -1;
   dialog.showModal();
+  dialog.focus();
 }
