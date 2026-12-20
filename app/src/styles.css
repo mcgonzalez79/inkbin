@@ -1954,6 +1954,7 @@ button.slot.gap {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin-bottom: 12px;
 }
 .section-head h2 {
   margin: 0;
