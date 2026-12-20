@@ -218,7 +218,10 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     const n = lookCounts(lib);
     // Comics waiting in the inbox bin, once there are boxes to put them in.
     const inbox = lib.boxes.find((b) => b.type === 'inbox_bin');
-    const toPutAway = inbox && lib.boxes.length > 1 ? lib.comics.filter((c) => c.box === inbox.name).length : 0;
+    // "Leave them there" hides the line until newer comics arrive (ids only grow). Kept per device.
+    const inInbox = inbox && lib.boxes.length > 1 ? lib.comics.filter((c) => c.box === inbox.name) : [];
+    const seen = inboxSeen();
+    const toPutAway = inInbox.filter((c) => c.id > seen).length;
     if (!n.review && !n.noGoal && !n.years && !toPutAway) return '';
     const error = h('p', { class: 'error', role: 'alert' });
     error.hidden = true;
@@ -294,10 +297,30 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
             location.hash = `#/box/${inbox.id}`;
             window.scrollTo(0, 0);
           }, true),
+          button('Leave them there', () => {
+            setInboxSeen(Math.max(...inInbox.map((c) => c.id)));
+            void draw();
+          }),
         ),
       );
     }
     return h('section', { class: 'section tray', 'aria-label': 'Needs a look' }, h('h2', {}, 'Needs a look'), ...lines, error);
+  }
+
+  const seenKey = `inkbin.inboxSeen.${hooks.userId}`;
+  function inboxSeen(): number {
+    try {
+      return Number(localStorage.getItem(seenKey)) || 0;
+    } catch {
+      return 0;
+    }
+  }
+  function setInboxSeen(id: number) {
+    try {
+      localStorage.setItem(seenKey, String(id));
+    } catch {
+      /* private browsing: the line just comes back next time */
+    }
   }
 
   function clearSearch() {
