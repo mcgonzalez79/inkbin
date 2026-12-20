@@ -16,6 +16,7 @@
   --tagline: #57504a;
   --dots: rgb(196 41 28 / 0.22);
   --ok: #2f7d4a;
+  --btn-edge: #171412; /* button outlines */
 
   --era-golden: #e8b92e;
   --era-silver: #a9b3bc;
@@ -49,6 +50,7 @@
     --tagline: #b5ab97;
     --dots: rgb(255 107 87 / 0.22);
     --ok: #6fc48e;
+    --btn-edge: #5c616e;
     color-scheme: dark;
   }
 }
@@ -67,6 +69,7 @@
   --tagline: #b5ab97;
   --dots: rgb(255 107 87 / 0.22);
   --ok: #6fc48e;
+  --btn-edge: #5c616e;
   color-scheme: dark;
 }
 
@@ -263,7 +266,7 @@ a {
   min-height: 44px;
   min-width: 44px;
   padding: 8px 16px;
-  border: var(--border) solid var(--ink);
+  border: var(--border) solid var(--btn-edge);
   border-radius: var(--radius);
   background: var(--card);
   color: var(--ink);
