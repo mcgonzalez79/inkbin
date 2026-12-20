@@ -1607,34 +1607,29 @@ a.btn {
 }
 
 /* Featured spines, the divider card at the end of the long box, and the shelf page. */
-/* Featured: a star badge at the top of the spine; the title starts below it. */
+/* Featured: a small star printed at the top of the spine, in the spine's own ink. */
 .spine--featured {
-  padding-top: 40px;
+  padding-top: 36px;
 }
 .spine--featured::after {
   content: '\2605';
   position: absolute;
-  top: 6px;
-  left: 50%;
-  width: 26px;
-  height: 26px;
-  margin-left: -13px;
-  display: grid;
-  place-items: center;
-  border: 2px solid var(--era-ink);
-  border-radius: 50%;
-  background: #fff8ea;
-  color: #171412;
+  top: 9px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: var(--era-ink);
+  opacity: 0.55;
   font-style: normal;
-  font-size: 15px;
+  font-size: 17px;
   line-height: 1;
 }
 /* When a featured spine also needs a look, its red dot sits under the star. */
 .spine--featured i {
-  top: 36px;
+  top: 32px;
 }
 .spine--featured:has(i) {
-  padding-top: 58px;
+  padding-top: 54px;
 }
 .divider-card {
   flex: none;
