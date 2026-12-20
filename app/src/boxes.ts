@@ -383,7 +383,12 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
   };
 
   return [
-    h('a', { class: 'btn back', href: '#/boxes' }, '\u2190 Boxes'),
+    h(
+      'div',
+      { class: 'back-row' },
+      h('a', { class: 'btn back', href: '#/boxes' }, '\u2190 Boxes'),
+      h('a', { class: 'btn back', href: '#/' }, '\u2190 All series'),
+    ),
     h(
       'div',
       { class: 'pulled pulled--box' },

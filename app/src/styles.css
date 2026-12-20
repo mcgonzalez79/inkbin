@@ -1605,3 +1605,8 @@ a.btn {
 .box-find p {
   margin: 6px 0 0;
 }
+.back-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
