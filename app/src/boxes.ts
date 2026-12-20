@@ -14,11 +14,18 @@ import {
   boxSummaries,
   boxTypeLabel,
   labelText,
+  filterOptions,
+  filtersActive,
+  FILTER_FIELDS,
   matches,
   money,
   moveBox,
   NO_FILTERS,
   searchTokens,
+  sortComics,
+  SORTS,
+  type Filters,
+  type SortKey,
   nextBoxName,
   plural,
   sortBoxes,
@@ -139,7 +146,13 @@ export function boxesPage(lib: Library, hooks: BoxHooks): Array<Node | string> {
 /** Ticked comics on a box page, kept across redraws. */
 let picking: { boxId: number; ids: Set<number> } | null = null;
 /** What is typed in a box page's search, kept across redraws. */
-let finding: { boxId: number; query: string } = { boxId: 0, query: '' };
+let finding: { boxId: number; query: string; filters: Filters; sort: SortKey; open: boolean } = {
+  boxId: 0,
+  query: '',
+  filters: { ...NO_FILTERS },
+  sort: 'name',
+  open: false,
+};
 
 export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node | string> {
   const s = boxSummaries(lib.boxes, lib.comics).find((x) => x.box.id === id);
@@ -151,9 +164,16 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
   const pick = picking;
   if (pick) for (const cid of [...pick.ids]) if (!s.comics.some((c) => c.id === cid)) pick.ids.delete(cid);
   const redraw = hooks.redraw;
-  if (finding.boxId !== b.id) finding = { boxId: b.id, query: '' };
-  const tokens = searchTokens(finding.query);
-  const shown = tokens.length ? s.comics.filter((c) => matches(c, tokens, NO_FILTERS)) : s.comics;
+  if (finding.boxId !== b.id) finding = { boxId: b.id, query: '', filters: { ...NO_FILTERS }, sort: 'name', open: false };
+  const f = finding;
+  const tokens = searchTokens(f.query);
+  const searching = tokens.length > 0 || filtersActive(f.filters);
+  // Name order is the box's filing order.
+  const shown = (() => {
+    const list = searching ? s.comics.filter((c) => matches(c, tokens, f.filters)) : s.comics;
+    return f.sort === 'name' ? list : sortComics(list, f.sort);
+  })();
+
   const find = h('input', {
     id: 'box-find',
     type: 'search',
@@ -163,18 +183,78 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
     autocomplete: 'off',
     enterkeyhint: 'search',
   }) as HTMLInputElement;
-  find.value = finding.query;
+  find.value = f.query;
   find.addEventListener('input', () => {
-    finding.query = find.value;
+    f.query = find.value;
     redraw();
   });
+
+  const sort = h('select', { id: 'box-sort', 'aria-label': 'Sort' }) as HTMLSelectElement;
+  for (const [k, label] of SORTS) if (k !== 'missing') sort.append(h('option', { value: k }, k === 'name' ? 'Filing order (series, issue)' : label));
+  sort.value = f.sort;
+  sort.addEventListener('change', () => {
+    f.sort = sort.value as SortKey;
+    redraw();
+  });
+  const opts = filterOptions(s.comics);
+  const selects = FILTER_FIELDS.filter(([k]) => k !== 'box').map(([k, label]) => {
+    const sel = h('select', { id: `box-flt-${k}`, 'aria-label': `Filter by ${label.toLowerCase()}` }) as HTMLSelectElement;
+    sel.append(h('option', { value: '' }, `Any ${label.toLowerCase()}`));
+    for (const [key, text, n] of opts[k]) sel.append(h('option', { value: key }, `${text} (${n})`));
+    sel.value = f.filters[k] as string;
+    sel.addEventListener('change', () => {
+      (f.filters[k] as string) = sel.value;
+      redraw();
+    });
+    return sel;
+  });
+  const check = (k: 'review' | 'years', label: string) => {
+    const box = h('input', { type: 'checkbox', id: `box-flt-${k}` }) as HTMLInputElement;
+    box.checked = f.filters[k];
+    box.addEventListener('change', () => {
+      f.filters[k] = box.checked;
+      redraw();
+    });
+    return h('label', { class: 'check' }, box, h('span', {}, label));
+  };
+  const details = h(
+    'details',
+    { class: 'more filters' },
+    h('summary', {}, filtersActive(f.filters) ? 'Filter and sort (filtered)' : 'Filter and sort'),
+    h('label', { class: 'field' }, h('span', {}, 'Sort'), sort),
+    h('div', { class: 'filter-grid' }, ...selects),
+    h('div', { class: 'filter-checks' }, check('review', 'Needs review'), check('years', 'Year not verified')),
+  ) as HTMLDetailsElement;
+  details.open = f.open;
+  details.addEventListener('toggle', () => (f.open = details.open));
+
   const findArea =
     s.comics.length > 1
       ? h(
           'div',
-          { class: 'box-find' },
+          { class: 'box-find search-bar' },
           find,
-          tokens.length ? h('p', { class: 'small muted', 'aria-live': 'polite' }, shown.length ? `${shown.length} of ${plural(s.comics.length, 'comic')} match.` : 'Nothing in this box matches.') : '',
+          details,
+          searching
+            ? h(
+                'div',
+                { class: 'result-head', 'aria-live': 'polite' },
+                h('p', { class: 'small muted' }, shown.length ? `${shown.length} of ${plural(s.comics.length, 'comic')} match.` : 'Nothing in this box matches.'),
+                h(
+                  'button',
+                  {
+                    class: 'btn btn--small',
+                    type: 'button',
+                    onclick: () => {
+                      f.query = '';
+                      f.filters = { ...NO_FILTERS };
+                      redraw();
+                    },
+                  },
+                  'Clear',
+                ),
+              )
+            : '',
         )
       : '';
   const copyNote = h('span', { class: 'small muted', role: 'status' });
@@ -267,7 +347,7 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
             redraw();
           },
         },
-        `${all ? 'Untick' : 'Tick'} ${tokens.length ? 'these' : 'all'}`,
+        `${all ? 'Untick' : 'Tick'} ${searching ? 'these' : 'all'}`,
       ),
       h(
         'button',
