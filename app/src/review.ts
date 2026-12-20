@@ -146,7 +146,7 @@ export async function goalSheet({ series, changed, intro }: GoalSheetOptions) {
 
     const full = h('button', { class: 'btn', type: 'button', onclick: () => pick('full_run') }, GOAL_LABEL.full_run);
     const mine = h('button', { class: 'btn', type: 'button', onclick: () => pick('just_what_i_have') }, GOAL_LABEL.just_what_i_have);
-    const next = h('button', { class: 'btn btn--primary', type: 'button' }, 'Save and next') as HTMLButtonElement;
+    const next = h('button', { class: 'btn btn--primary', type: 'button' }, left.length > 1 ? 'Save goal, next series' : 'Save goal') as HTMLButtonElement;
 
     const update = () => {
       full.setAttribute('aria-pressed', String(choice === 'full_run'));
@@ -246,9 +246,9 @@ export async function goalSheet({ series, changed, intro }: GoalSheetOptions) {
               render();
             },
           },
-          'Skip',
+          'Skip this series',
         ),
-        h('button', { class: 'btn', type: 'button', onclick: close }, 'Stop'),
+        h('button', { class: 'btn', type: 'button', onclick: close }, 'Stop for now'),
       ),
     );
     update();
