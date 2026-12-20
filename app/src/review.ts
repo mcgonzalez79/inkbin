@@ -8,8 +8,10 @@
 import { editComic, openSheet, thumb, type ComicContext, type ReviewOutcome } from './comic';
 import { h } from './dom';
 import { setGoal, setGoals, signComics } from './library';
+import { changeRun } from './runs';
 import {
   missingFor,
+  ownedRanges,
   plural,
   rangeText,
   reviewOrder,
@@ -67,17 +69,6 @@ export function startReview(ctx: ComicContext, comics: () => Comic[]) {
 
 // ---------------------------------------------------------------- goal sheet
 
-/** "#1, #3–5, #9" from issue numbers owned. */
-export function ownedRanges(owned: number[]): string {
-  const out: Array<[number, number]> = [];
-  for (const n of owned) {
-    const last = out[out.length - 1];
-    if (last && n === last[1] + 1) last[1] = n;
-    else out.push([n, n]);
-  }
-  return rangeText(out);
-}
-
 const GOAL_LABEL: Record<Exclude<Goal, null>, string> = { full_run: 'Full run', just_what_i_have: 'Just what I have' };
 
 export interface GoalSheetOptions {
@@ -87,9 +78,11 @@ export interface GoalSheetOptions {
   changed: () => Promise<void>;
   /** Shown above the first series, for example "From this scan". */
   intro?: string;
+  /** Every series after the latest reload, so a run change can follow its comics. */
+  latest?: () => Series[];
 }
 
-export async function goalSheet({ series, changed, intro }: GoalSheetOptions) {
+export async function goalSheet({ series, changed, intro, latest }: GoalSheetOptions) {
   const list = series.filter((s) => !s.goal && s.key !== 'm:|');
   if (!list.length) return;
   await signComics(list.map((s) => s.cover).filter((c): c is Comic => !!c));
@@ -102,7 +95,27 @@ export async function goalSheet({ series, changed, intro }: GoalSheetOptions) {
     if (saved) void changed();
   });
 
-  const remaining = () => list.filter((s) => !answered.has(s.key) && !skipped.has(s.key));
+  const remaining = () => list.filter((s) => !s.goal && !answered.has(s.key) && !skipped.has(s.key));
+
+  /** "Wrong run?": fix which run it is, then carry on with the series as it is now. */
+  const fixRun = (s: Series) =>
+    changeRun({
+      series: s,
+      all: latest?.() ?? list,
+      changed,
+      done: () => {
+        const ids = new Set(s.comics.map((c) => c.id));
+        const now = latest?.().find((x) => x.comics.some((c) => ids.has(c.id)));
+        const i = list.indexOf(s);
+        if (now && i >= 0) {
+          // Moved into a series already in the list: keep one entry.
+          const dup = list.findIndex((x, j) => j !== i && x.key === now.key);
+          if (dup >= 0) list.splice(dup, 1);
+          list[list.indexOf(s)] = now;
+        }
+        void signComics(now?.cover ? [now.cover] : []).then(render);
+      },
+    });
   const suggestions = () => remaining().flatMap((s) => {
     const g = suggestGoal(s);
     return g ? [{ series: s, goal: g.goal }] : [];
@@ -217,6 +230,7 @@ export async function goalSheet({ series, changed, intro }: GoalSheetOptions) {
           h('h3', {}, s.name),
           h('p', { class: 'muted small' }, [s.publisher, seriesYears(s)].filter(Boolean).join(', ')),
           h('p', { class: 'small' }, runLine),
+          h('button', { class: 'btn btn--small', type: 'button', onclick: () => void fixRun(s) }, 'Wrong run? Change it'),
           h(
             'p',
             { class: 'small' },

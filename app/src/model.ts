@@ -377,6 +377,17 @@ export const byIssue = (a: Comic, b: Comic) =>
 export const seriesYears = (s: Pick<Series, 'firstYear' | 'lastYear'>) =>
   s.firstYear ? (s.lastYear && s.lastYear !== s.firstYear ? `${s.firstYear}\u2013${s.lastYear}` : String(s.firstYear)) : '';
 
+/** "#1, #3–5, #9" from issue numbers owned. */
+export function ownedRanges(owned: number[]): string {
+  const out: Array<[number, number]> = [];
+  for (const n of owned) {
+    const last = out[out.length - 1];
+    if (last && n === last[1] + 1) last[1] = n;
+    else out.push([n, n]);
+  }
+  return rangeText(out);
+}
+
 export const rangeText = (r: Array<[number, number]>) => r.map(([a, b]) => (a === b ? `#${a}` : `#${a}\u2013${b}`)).join(', ');
 
 // ---------------------------------------------------------------- suggested goals
@@ -648,3 +659,118 @@ export function parseValue(v: string): number | null {
 
 export const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// ---------------------------------------------------------------- runs (milestone 6)
+
+/** Issues missing between two owned ones that suggest two runs were mixed together. */
+export const RUN_GAP = 10;
+
+/** The largest gap between owned whole issues, as [last before, first after, missing between]. */
+export function largestGap(owned: number[]): [number, number, number] | null {
+  let best: [number, number, number] | null = null;
+  for (let i = 1; i < owned.length; i++) {
+    const between = owned[i] - owned[i - 1] - 1;
+    if (between > 0 && (!best || between > best[2])) best = [owned[i - 1], owned[i], between];
+  }
+  return best;
+}
+
+/** Other series the owner has with the same title (other runs), the "Unidentified" pile left out. */
+export const sameTitle = (s: Pick<Series, 'key' | 'title'>, all: Series[]) =>
+  all.filter((o) => o.key !== s.key && o.key !== 'm:|' && s.key !== 'm:|' && norm(o.title) === norm(s.title));
+
+/**
+ * Why "Sort into runs" is offered for a series, or null when it isn't (build spec, "Runs"):
+ * the same title is owned in another run, or a gap of 10 or more issues suggests two runs.
+ * The gap only counts where comics typed by hand are involved: a database series is one run.
+ */
+export function runHint(s: Series, all: Series[]): string | null {
+  if (s.key === 'm:|' || !s.title) return null;
+  const others = sameTitle(s, all);
+  if (others.length) {
+    return `You also have ${others.map((o) => o.name).join(', ')}. Check each comic is in the right run.`;
+  }
+  // A database series' own issues are known to be one run; comics typed into it are not.
+  if (!s.seriesId || s.comics.some((c) => c.seriesId !== s.seriesId)) {
+    const gap = largestGap(s.owned);
+    if (gap && gap[2] >= RUN_GAP) {
+      return `There are ${gap[2]} issues missing between #${gap[0]} and #${gap[1]}, which can mean two runs got mixed together.`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Splits a series at gaps of 10 or more issues and names each part by its earliest year,
+ * which is usually the run's start year. Only comics in a part with a known year get a
+ * suggestion. Empty when there's nothing to split.
+ */
+export function suggestRuns(comics: Comic[]): Map<number, string> {
+  const out = new Map<number, string>();
+  const numbered = comics.filter((c) => c.num !== null).sort(byIssue);
+  const parts: Comic[][] = [];
+  for (const c of numbered) {
+    const part = parts[parts.length - 1];
+    const prev = part?.[part.length - 1];
+    if (prev && c.num! - prev.num! - 1 < RUN_GAP) part.push(c);
+    else parts.push([c]);
+  }
+  if (parts.length < 2) return out;
+  const labels = parts.map((p) => {
+    const years = p.map((c) => c.year ?? c.yearGuess).filter((y): y is number => !!y);
+    return years.length ? String(Math.min(...years)) : '';
+  });
+  // Two parts that would get the same name aren't really told apart: suggest nothing for them.
+  parts.forEach((p, i) => {
+    if (!labels[i] || labels.filter((l) => l === labels[i]).length > 1) return;
+    for (const c of p) out.set(c.id, labels[i]);
+  });
+  return out;
+}
+
+/** The runs already in use for a title, for the run field's suggestions. */
+export function knownRuns(title: string, all: Series[]): string[] {
+  const runs = new Set<string>();
+  for (const s of all) if (s.key !== 'm:|' && norm(s.title) === norm(title) && s.run) runs.add(s.run);
+  return [...runs].sort();
+}
+
+/** manual_details after the owner puts a comic in another run. A database comic keeps the run as a per-copy override. */
+export const detailsWithRun = (c: Comic, run: string) => manualDetails({ ...formFields(c), run: run.trim() }, c.dbFields, c.manual);
+
+/**
+ * A comic moved to another database issue (the same issue number in the right run).
+ * Series, run and issue come from the new match; anything else the owner typed stays.
+ */
+export function relinkFields(c: Comic, fields: Record<DetailKey, string>) {
+  const f = formFields(c);
+  const merged = { ...f } as ComicFields;
+  for (const k of DETAIL_KEYS) {
+    const typed = k !== 'series' && k !== 'run' && k !== 'issue' && str(c.manual[k]);
+    merged[k] = typed ? f[k] : fields[k];
+  }
+  return {
+    manual_details: manualDetails(merged, fields, c.manual),
+    year_source: nextYearSource(merged, c, fields.year, false),
+  };
+}
+
+// ---------------------------------------------------------------- years (milestone 6)
+
+/** The comics in a series whose year still needs checking, in issue order. */
+export const yearsToCheck = (s: Pick<Series, 'comics'>) => s.comics.filter((c) => !yearVerified(c));
+
+/**
+ * What to save when the owner checks a comic's year in the year review: null when nothing
+ * changes (no year, or the same year left unchecked).
+ */
+export function yearChange(c: Comic, typed: string, checked: boolean) {
+  const year = typed.trim();
+  if (!/^\d{4}$/.test(year)) return null;
+  if (c.year === Number(year) && !checked) return null;
+  const f = { ...formFields(c), year };
+  return {
+    manual_details: manualDetails(f, c.dbFields, c.manual),
+    year_source: nextYearSource(f, c, c.dbFields?.year ?? '', checked),
+  };
+}

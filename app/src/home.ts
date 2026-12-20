@@ -6,6 +6,8 @@ import { comicTitle, editComic, showComic, thumb, type ComicContext } from './co
 import { h } from './dom';
 import { confirmAllReviews, loadLibrary, setGoal, setGoals, signComics, type Library } from './library';
 import { goalSheet, startReview } from './review';
+import { changeRun, sortIntoRuns } from './runs';
+import { checkYears } from './years';
 import {
   filterOptions,
   filtersActive,
@@ -17,6 +19,7 @@ import {
   NO_FILTERS,
   plural,
   rangeText,
+  runHint,
   runMap,
   searchTokens,
   seriesYears,
@@ -98,7 +101,9 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   let pending: HomeAction | null = hooks.next ?? null;
 
   const openReview = () => startReview(ctx, () => lib?.comics ?? []);
-  const openGoals = (list: Series[], intro?: string) => goalSheet({ series: list, changed: reload, intro });
+  const openGoals = (list: Series[], intro?: string) =>
+    goalSheet({ series: list, changed: reload, intro, latest: () => lib?.series ?? [] });
+  const openYears = (list: Series[]) => checkYears({ series: list, changed: reload });
 
   let stopped = false;
   async function draw() {
@@ -242,6 +247,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       lines.push(
         line(
           `${n.years} series with years to check`,
+          button('Check years', () => void openYears(lib.series.filter((s) => s.yearsToCheck > 0)), true),
           button('Show them', () => {
             state.filters = { ...NO_FILTERS, years: true };
             filtersOpen = true;
@@ -530,12 +536,51 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         s.value ? h('div', { class: 'sticker' }, money(s.value), h('small', {}, 'estimated value')) : '',
       ),
       h('p', {}, `You own ${plural(s.comics.length, 'comic')}${s.value ? `, worth about ${money(s.value)}` : ''}.`),
+      runsAndYears(s),
       ...goal,
       missingLine ? h('p', { class: 'missing-line' }, missingLine) : '',
       runMapView(s),
       note ? h('p', { class: 'muted small' }, note) : '',
       h('div', { class: 'grid' }, ...issueGrid(s).map((cell) => (cell.kind === 'comic' ? coverCell(cell.comic) : gapCell(cell.from, cell.to)))),
     ];
+  }
+
+  /** Sort into runs (when two runs look mixed together), Change run, and Check years. */
+  function runsAndYears(s: Series): Node | string {
+    if (!lib) return '';
+    const all = lib.series;
+    const hint = runHint(s, all);
+    const named = s.key !== 'm:|' && !!s.title;
+    const buttons: Node[] = [];
+    if (hint) {
+      buttons.push(
+        h('button', { class: 'btn btn--small btn--primary', type: 'button', onclick: () => void sortIntoRuns({ series: s, all, changed: reload }) }, 'Sort into runs'),
+      );
+    }
+    if (named) {
+      buttons.push(
+        h('button', { class: 'btn btn--small', type: 'button', onclick: () => void changeRun({ series: s, all, changed: reload, done: () => followMoved(s) }) }, 'Change run'),
+      );
+    }
+    if (s.yearsToCheck) {
+      buttons.push(
+        h('button', { class: 'btn btn--small', type: 'button', onclick: () => void openYears([s]) }, `Check ${plural(s.yearsToCheck, 'year')}`),
+      );
+    }
+    if (!buttons.length) return '';
+    return h(
+      'div',
+      { class: 'series-tools' },
+      hint ? h('p', { class: 'note' }, `This may be more than one run. ${hint}`) : '',
+      h('div', { class: 'tray-buttons' }, ...buttons),
+    );
+  }
+
+  /** After a run change the series has a new key: follow its comics to their new page. */
+  function followMoved(s: Series) {
+    const ids = new Set(s.comics.map((c) => c.id));
+    const now = lib?.series.find((x) => x.comics.some((c) => ids.has(c.id)));
+    if (now && now.key !== s.key) openSeries(now);
   }
 
   function runMapView(s: Series) {

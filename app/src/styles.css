@@ -1414,3 +1414,66 @@ a.btn {
 .summary-next:empty {
   display: none;
 }
+
+/* ---------------------------------------------------------------- milestone 6: runs and years */
+
+.series-tools {
+  margin: 12px 0 4px;
+}
+.series-tools .note {
+  margin-bottom: 8px;
+}
+.run-all {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.run-all .field {
+  flex: 1;
+  margin-bottom: 0;
+}
+.run-all .btn {
+  flex: none;
+}
+.run-rows,
+.year-rows {
+  margin: 10px 0 0;
+  border-top: var(--border) solid var(--line);
+}
+.run-row,
+.year-row {
+  display: grid;
+  grid-template-columns: 40px 1fr 7.5em;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: var(--border) solid var(--line);
+}
+.year-row {
+  grid-template-columns: 40px 1fr 5em auto;
+}
+.run-row .thumb,
+.year-row .thumb {
+  width: 40px;
+  height: 60px;
+}
+.run-row input,
+.year-row input[type='text'],
+.run-all input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 16px var(--font-body);
+}
+.year-box {
+  align-items: center;
+  min-height: 44px;
+}
+.year-box input {
+  margin-top: 0;
+}

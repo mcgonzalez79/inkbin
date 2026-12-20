@@ -172,7 +172,7 @@ interface ReviewNote {
   choices?: Array<{ source: Candidate['source']; id: number; label: string; image: string | null }>;
 }
 
-function choiceButton(image: string | null, title: string, sub: string, onclick: () => void) {
+export function choiceButton(image: string | null, title: string, sub: string, onclick: () => void) {
   return h(
     'button',
     { class: 'choice', type: 'button', onclick },
