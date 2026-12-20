@@ -33,6 +33,17 @@ function lockup(size: 'large' | 'small') {
   );
 }
 
+/** Settings as a gear, so Stats, Boxes and Settings fit on one line. */
+function settingsButton() {
+  const a = h('a', { class: 'btn btn--small btn--icon', href: '#/settings', 'aria-label': 'Settings', title: 'Settings' });
+  a.innerHTML =
+    '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+    '<circle cx="12" cy="12" r="3"/>' +
+    '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>' +
+    '</svg>';
+  return a;
+}
+
 function notConfigured() {
   show(
     h(
@@ -78,6 +89,8 @@ async function trySignIn(email: string, password: string): Promise<string | null
 }
 
 function signIn(message?: string) {
+  // Signing in always starts at home, not at the page you signed out from (Settings).
+  if (location.hash && location.hash !== '#/') history.replaceState(null, '', `${location.pathname}${location.search}`);
   const error = h('p', { class: 'error', role: 'alert' }, message ?? '');
   if (!message) error.hidden = true;
   const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true }) as HTMLInputElement;
@@ -134,7 +147,7 @@ function addSheet(go: Record<'scan' | 'photo' | 'type' | 'hand', () => void>) {
     h('h2', { id: 'add-heading' }, 'Add comics'),
     option('Scan barcodes', 'Slide comics past the camera, one after another', go.scan),
     option('Barcode photo', 'One photo of 6 to 8 comics laid flat', go.photo),
-    option('Type and tap', 'Search by title and issue, then tap the cover', go.type),
+    option('Comic lookup', 'Search by title and issue, then tap the cover', go.type),
     option('Add by hand', 'Type the details; the rest is filled in from the database', go.hand),
     h('button', { class: 'btn btn--block', type: 'button', onclick: close }, 'Cancel'),
   );
@@ -240,10 +253,16 @@ async function home(session: Session, next?: HomeAction) {
         h(
           'header',
           { class: 'header' },
+          // Two rows, each sharing out its own width: the logo and the sticker, then the count and the buttons.
           h(
             'div',
-            {},
+            { class: 'header-top' },
             h('a', { href: '#/', class: 'home-link', 'aria-label': 'Inkbin home' }, lockup('small')),
+            h('a', { class: 'sticker', href: '#/stats', 'aria-label': `${money(total)} estimated value. Open stats` }, money(total), h('small', {}, 'estimated value')),
+          ),
+          h(
+            'div',
+            { class: 'header-bottom' },
             h(
               'p',
               { class: 'count' },
@@ -251,21 +270,17 @@ async function home(session: Session, next?: HomeAction) {
                 ? `${plural(lib.comics.length, 'comic')} in ${lib.series.length} series`
                 : 'Your box is empty. Add your first comics.',
             ),
-          ),
-          h(
-            'div',
-            { class: 'header-side' },
-            h('div', { class: 'sticker' }, money(total), h('small', {}, 'estimated value')),
             h(
               'div',
               { class: 'header-links' },
+              h('a', { class: 'btn btn--small', href: '#/stats' }, 'Stats'),
               h('a', { class: 'btn btn--small', href: '#/boxes' }, 'Boxes'),
-              h('a', { class: 'btn btn--small', href: '#/settings' }, 'Settings'),
+              settingsButton(),
             ),
           ),
         ),
-        // Settings is about the account, not the comics: no Add comics there.
-        location.hash === '#/settings'
+        // Settings is about the account, and stats are a report: no Add comics there.
+        ['#/settings', '#/stats', '#/wanted', '#/duplicates'].includes(location.hash)
           ? ''
           : h(
               'div',

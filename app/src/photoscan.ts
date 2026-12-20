@@ -207,7 +207,7 @@ export async function photoScanScreen(root: HTMLElement, back: Back) {
       h(
         'p',
         { class: 'muted' },
-        'Count the comics in the photo. Any without a green or amber box had no readable barcode: set them aside for a cover photo or Type and tap.',
+        'Count the comics in the photo. Any without a green or amber box had no readable barcode: set them aside for a cover photo or Comic lookup.',
       ),
       addBtn,
     );

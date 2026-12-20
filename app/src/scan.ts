@@ -193,7 +193,7 @@ export async function scanScreen(root: HTMLElement, back: Back) {
             { class: 'tips' },
             h('li', {}, 'Bagged comics are fine. Tilt them a little if glare hides the bars.'),
             h('li', {}, 'Lookups run in the background, so a slow connection never holds you up.'),
-            h('li', {}, 'Set comics with no barcode aside for a cover photo or Type and tap later.'),
+            h('li', {}, 'Set comics with no barcode aside for a cover photo or Comic lookup later.'),
           ),
           picker.el,
           start,
@@ -316,7 +316,7 @@ async function runSession(
   asideBtn.addEventListener('click', () => {
     setAside++;
     renderRecent();
-    showToast('Set aside for a cover photo or Type and tap');
+    showToast('Set aside for a cover photo or Comic lookup');
   });
 
   // A UPC read without its add-on: say "Hold steady", and after a few seconds offer to add it anyway.

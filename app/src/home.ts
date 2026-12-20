@@ -5,10 +5,12 @@
 import { boxesPage, boxPage, moveSheet, signBox, type BoxHooks } from './boxes';
 import { comicTitle, editComic, showComic, thumb, type ComicContext } from './comic';
 import { h } from './dom';
-import { confirmAllReviews, loadInboxSeen, loadLibrary, saveInboxSeen, setFeatured, setGoal, setGoals, signComics, type Library } from './library';
+import { addWants, confirmAllReviews, loadInboxSeen, removeWant, loadLibrary, saveInboxSeen, setFeatured, setGoal, setGoals, signComics, type Library } from './library';
 import { goalSheet, startReview } from './review';
 import { settingsOpenedFrom } from './settings';
 import { changeRun, sortIntoRuns } from './runs';
+import { duplicatesPage, enterValues, statsPage, wantedPage, type StatsHooks } from './stats';
+import { parseIssueList, unvalued, wanted, wantKey, wantLabel, wantRow, type Want } from './tally';
 import { checkYears } from './years';
 import {
   filterOptions,
@@ -87,10 +89,17 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     redraw: () => void draw(),
     openComic: (c) => void showComic(c, ctx),
   };
+  const statsHooks: StatsHooks = {
+    openComic: (c) => void showComic(c, ctx),
+    openSeries: (s) => openSeries(s),
+    openYears: (list) => void openYears(list),
+    changed: () => reload(),
+  };
 
   const route = () => {
-    const none = { series: null as string | null, settings: false, boxes: false, shelf: false, box: null as number | null };
+    const none = { series: null as string | null, settings: false, boxes: false, shelf: false, box: null as number | null, page: '' };
     if (location.hash === '#/settings') return { ...none, settings: true };
+    if (['#/stats', '#/wanted', '#/duplicates'].includes(location.hash)) return { ...none, page: location.hash.slice(2) };
     if (location.hash === '#/boxes') return { ...none, boxes: true };
     if (location.hash === '#/shelf') return { ...none, shelf: true };
     const b = /^#\/box\/(\d+)$/.exec(location.hash);
@@ -130,6 +139,12 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     if (r.box !== null) await signBox(lib, r.box);
     const body = r.settings
       ? hooks.settings(lib, reload)
+      : r.page === 'stats'
+        ? statsPage(lib, statsHooks)
+      : r.page === 'wanted'
+        ? wantedPage(lib, statsHooks)
+      : r.page === 'duplicates'
+        ? await duplicatesPage(lib, statsHooks)
       : r.boxes
         ? boxesPage(lib, boxHooks)
         : r.shelf
@@ -207,7 +222,21 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     } else {
       const { items, nav } = paged(sorted);
       await signComics(items.map((s) => s.cover).filter((c): c is Comic => !!c));
-      out.push(h('section', { class: 'section' }, h('h2', {}, 'All series'), ...items.map(seriesCard), nav));
+      const want = wanted(lib.series, lib.wants).reduce((n, w) => n + w.count, 0);
+      out.push(
+        h(
+          'section',
+          { class: 'section' },
+          h(
+            'div',
+            { class: 'section-head' },
+            h('h2', {}, 'All series'),
+            h('a', { class: 'btn btn--small wanted-btn', href: '#/wanted' }, 'Wanted', want ? h('span', { class: 'count-badge' }, String(want)) : ''),
+          ),
+          ...items.map(seriesCard),
+          nav,
+        ),
+      );
     }
     return out;
   }
@@ -401,7 +430,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     const label = spineLabels(lib.series);
     const rows = shelfRows(lib.boxes, sortSeries(lib.series, 'name'));
     return [
-      h('a', { class: 'btn back', href: '#/' }, '\u2190 Home'),
+      h('a', { class: 'btn back', href: '#/' }, '\u2190 All series'),
       h(
         'section',
         { class: 'section' },
@@ -685,9 +714,11 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       runsAndYears(s),
       ...goal,
       missingLine ? h('p', { class: 'missing-line' }, missingLine) : '',
+      (s.goal === 'full_run' && s.missingCount) || seriesWants(s).length ? h('p', { class: 'small' }, h('a', { href: '#/wanted' }, 'See the whole wanted list \u2192')) : '',
+      wantedHere(s),
       runMapView(s),
       note ? h('p', { class: 'muted small' }, note) : '',
-      h('div', { class: 'grid' }, ...issueGrid(s).map((cell) => (cell.kind === 'comic' ? coverCell(cell.comic) : gapCell(cell.from, cell.to)))),
+      h('div', { class: 'grid' }, ...issueGrid(s).map((cell) => (cell.kind === 'comic' ? coverCell(cell.comic) : gapCell(cell.from, cell.to, s)))),
     ];
   }
 
@@ -733,6 +764,16 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     if (named) {
       buttons.push(
         h('button', { class: 'btn btn--small', type: 'button', onclick: () => void changeRun({ series: s, all, changed: reload, done: () => followMoved(s) }) }, 'Change run'),
+      );
+    }
+    if (named) {
+      const blank = unvalued(s).length;
+      buttons.push(
+        h(
+          'button',
+          { class: 'btn btn--small', type: 'button', onclick: () => void enterValues({ series: [s], all: true, changed: reload }) },
+          blank === s.comics.length ? 'Enter values' : blank ? `Enter values (${blank} blank)` : 'Edit values',
+        ),
       );
     }
     if (s.yearsToCheck) {
@@ -809,12 +850,124 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     );
   }
 
-  function gapCell(a: number, b: number) {
+  function gapCell(a: number, b: number, s: Series) {
+    const label = a === b ? `#${a}` : `#${a}\u2013${b}`;
+    // Gaps in a full run are on the wanted list already; elsewhere a single gap can be picked.
+    if (s.goal === 'full_run' || a !== b || s.key === 'm:|') {
+      return h(
+        'div',
+        { class: 'cell' },
+        h('div', { class: 'slot gap', title: 'Missing' }, label),
+        h('div', { class: 'cap' }, s.goal === 'full_run' ? 'wanted' : 'missing'),
+      );
+    }
+    const want = seriesWants(s).find((w) => w.issue === String(a) && !w.variant);
     return h(
       'div',
       { class: 'cell' },
-      h('div', { class: 'slot gap', title: 'Missing' }, a === b ? `#${a}` : `#${a}\u2013${b}`),
-      h('div', { class: 'cap' }, 'missing'),
+      h(
+        'button',
+        {
+          class: `slot gap${want ? ' gap--wanted' : ''}`,
+          type: 'button',
+          'aria-pressed': want ? 'true' : 'false',
+          'aria-label': want ? `${label} is on your wanted list. Take it off` : `${label} is missing. Add it to your wanted list`,
+          onclick: async (e: Event) => {
+            (e.currentTarget as HTMLButtonElement).disabled = true;
+            try {
+              if (want) await removeWant(want.id);
+              else await addWants([wantRow({ key: s.key, title: s.title, run: s.run, seriesId: s.seriesId }, String(a))]);
+              await reload();
+            } catch (err) {
+              alertLine(err);
+            }
+          },
+        },
+        label,
+      ),
+      h('div', { class: 'cap' }, want ? '\u2605 wanted' : 'tap to want'),
+    );
+  }
+
+  /** Comics of this series picked for the wanted list. */
+  const seriesWants = (s: Series): Want[] => (lib?.wants ?? []).filter((w) => w.seriesKey === s.key);
+
+  let wantNote: HTMLElement | null = null;
+  const alertLine = (e: unknown) => {
+    if (!wantNote) return;
+    wantNote.textContent = e instanceof Error ? e.message : 'Something went wrong.';
+    wantNote.hidden = false;
+  };
+
+  /** Comics of this series on the wanted list, and a box to want more by issue number. */
+  function wantedHere(s: Series): Node | string {
+    if (s.key === 'm:|' || !s.title) return '';
+    if (s.goal === 'full_run' && !seriesWants(s).length) return '';
+    const picks = seriesWants(s).sort((a, b) => wantKey(a).localeCompare(wantKey(b), undefined, { numeric: true }));
+    const note = h('p', { class: 'error', role: 'alert' });
+    note.hidden = true;
+    wantNote = note;
+    const input = h('input', { type: 'text', autocomplete: 'off', placeholder: '12, 15\u201317', 'aria-label': `Issues of ${s.name} you want` }) as HTMLInputElement;
+    const add = async (e: Event) => {
+      e.preventDefault();
+      note.hidden = true;
+      try {
+        const numbers = parseIssueList(input.value);
+        if (!numbers.length) throw new Error('Type an issue number first.');
+        const owned = new Set(s.comics.map((c) => c.issue.replace(/^#/, '').toLowerCase()));
+        const fresh = numbers.filter((n) => !owned.has(n.toLowerCase()));
+        if (!fresh.length) throw new Error(numbers.length === 1 ? 'You own that one already.' : 'You own those already.');
+        await addWants(fresh.map((n) => wantRow({ key: s.key, title: s.title, run: s.run, seriesId: s.seriesId }, n)));
+        await reload();
+      } catch (err) {
+        alertLine(err);
+      }
+    };
+    return h(
+      'div',
+      { class: 'want-here' },
+      picks.length
+        ? h(
+            'div',
+            { class: 'want-chips' },
+            h('span', { class: 'small' }, 'On your wanted list:'),
+            ...picks.map((w) =>
+              h(
+                'span',
+                { class: 'want-chip' },
+                wantLabel(w),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    'aria-label': `Take ${wantLabel(w)} off the list`,
+                    onclick: async (e: Event) => {
+                      (e.currentTarget as HTMLButtonElement).disabled = true;
+                      try {
+                        await removeWant(w.id);
+                        await reload();
+                      } catch (err) {
+                        alertLine(err);
+                      }
+                    },
+                  },
+                  '\u00d7',
+                ),
+              ),
+            ),
+          )
+        : '',
+      // Gaps in a full run are wanted already.
+      s.goal === 'full_run'
+        ? ''
+        : h(
+            'form',
+            { class: 'want-add', onsubmit: add },
+            h('label', { class: 'small', for: `want-${s.key}` }, 'Hunting for issues of this series?'),
+            Object.assign(input, { id: `want-${s.key}` }),
+            h('button', { class: 'btn btn--small', type: 'submit' }, 'Add to wanted'),
+          ),
+      note,
     );
   }
 

@@ -26,6 +26,7 @@ import {
   type Series,
 } from './model';
 import { supabase } from './supabase';
+import { metWants, type Want } from './tally';
 
 const COPY_COLUMNS =
   'id, issue_id, box_id, photo_path, photo_source, condition, estimated_value, year_source, year_guess, needs_review, ' +
@@ -39,6 +40,8 @@ export interface Library {
   goals: Map<string, GoalRow>;
   /** The owner's boxes, inbox bin first, then in their order. */
   boxes: Box[];
+  /** Comics picked for the Wanted list and not owned yet. */
+  wants: Want[];
 }
 
 /** Every copy the owner has, a page of 1000 at a time, plus their collecting goals. */
@@ -61,7 +64,12 @@ export async function loadLibrary(): Promise<Library> {
     const r = await supabase!.from(table).select(`${base}, featured`);
     return r.error && /featured/.test(r.error.message) ? supabase!.from(table).select(base) : r;
   };
-  const [db, manual, boxes] = await Promise.all([goalRows('user_series', 'series_id'), goalRows('user_manual_series', 'key'), listBoxes()]);
+  const [db, manual, boxes, wantRows] = await Promise.all([
+    goalRows('user_series', 'series_id'),
+    goalRows('user_manual_series', 'key'),
+    listBoxes(),
+    supabase!.from('wanted_comics').select('id, series_key, series_id, issue_id, title, run, issue, variant, note').order('id'),
+  ]);
   for (const g of (db.data ?? []) as unknown as Array<GoalRow & { series_id: number }>) goals.set(`s:${g.series_id}`, g);
   // Before the milestone 4 migration runs this table is missing; typed series just have no goal yet.
   if (manual.error) console.warn('Collecting goals for typed series are unavailable', manual.error);
@@ -69,7 +77,32 @@ export async function loadLibrary(): Promise<Library> {
 
   const comics = rows.map(toComic);
   placeComics(comics, boxes);
-  return { comics, series: groupSeries(comics, goals), goals, boxes };
+  const series = groupSeries(comics, goals);
+  // Until the wanted_comics migration runs there are no picked comics.
+  if (wantRows.error) console.warn('Wanted comics are unavailable', wantRows.error);
+  let wants = ((wantRows.data ?? []) as Array<Record<string, unknown>>).map(
+    (r): Want => ({
+      id: r.id as number,
+      seriesKey: r.series_key as string,
+      seriesId: (r.series_id as number | null) ?? null,
+      issueId: (r.issue_id as number | null) ?? null,
+      title: r.title as string,
+      run: (r.run as string) ?? '',
+      issue: r.issue as string,
+      variant: (r.variant as string) ?? '',
+      note: (r.note as string | null) ?? null,
+    }),
+  );
+  // A picked comic comes off the list once you own it.
+  const met = metWants(wants, series);
+  if (met.length) {
+    const ids = new Set(met.map((w) => w.id));
+    wants = wants.filter((w) => !ids.has(w.id));
+    void supabase!.from('wanted_comics').delete().in('id', [...ids]).then(({ error }) => {
+      if (error) console.warn('Could not clear wanted comics you now own', error);
+    });
+  }
+  return { comics, series, goals, boxes, wants };
 }
 
 /** Sets a series' collecting goal and, for a full run, the owner's issue count (null = use the database's). */
@@ -392,4 +425,25 @@ export async function loadInboxSeen(): Promise<number> {
 export async function saveInboxSeen(userId: string, id: number) {
   const { error } = await supabase!.from('user_settings').update({ inbox_seen: id }).eq('user_id', userId);
   if (error) console.warn('Could not save Leave them there to your account; it is kept on this device', error);
+}
+
+// ---------------------------------------------------------------- wanted comics (milestone 8)
+
+const wantError = (message: string) =>
+  /wanted_comics/.test(message) && /exist|schema cache/.test(message)
+    ? 'The wanted list needs a database update first (supabase/migrations/20261223000000_wanted_comics.sql).'
+    : `Could not save it: ${message}`;
+
+/** Adds comics to the Wanted list. Ones already on it are left as they are. */
+export async function addWants(rows: Array<Record<string, unknown>>) {
+  if (!rows.length) return;
+  const { error } = await supabase!
+    .from('wanted_comics')
+    .upsert(rows, { onConflict: 'user_id,series_key,issue,variant', ignoreDuplicates: true });
+  if (error) throw new Error(wantError(error.message));
+}
+
+export async function removeWant(id: number) {
+  const { error } = await supabase!.from('wanted_comics').delete().eq('id', id);
+  if (error) throw new Error(wantError(error.message));
 }

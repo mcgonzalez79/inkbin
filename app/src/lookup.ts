@@ -5,6 +5,8 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { addCopy, listBoxes } from './collection';
 import { h } from './dom';
+import { addWants } from './library';
+import { wantRow } from './tally';
 import { supabase } from './supabase';
 
 export type Source = 'metron' | 'comicvine';
@@ -152,11 +154,12 @@ function matchCard(r: Extract<LookupResponse, { status: 'match' }>) {
       h('dl', {}, ...rows.filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v!)])),
       creditLine(r.credit),
       addButton(issue),
+      wantButton(issue),
     ),
   );
 }
 
-/** Type and tap: adds the matched comic to the inbox bin. Tapping again adds another copy. */
+/** Comic lookup: adds the matched comic to the inbox bin. Tapping again adds another copy. */
 function addButton(issue: SavedIssue) {
   const note = h('p', { class: 'muted', 'aria-live': 'polite' });
   let copies = 0;
@@ -178,7 +181,36 @@ function addButton(issue: SavedIssue) {
   return h('div', { class: 'add-row' }, button, note);
 }
 
+/** Comic lookup: puts the comic on the wanted list instead (milestone 8). */
+function wantButton(issue: SavedIssue) {
+  const note = h('p', { class: 'muted', 'aria-live': 'polite' });
+  const button = h('button', { class: 'btn', type: 'button' }, 'Want it') as HTMLButtonElement;
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const s = issue.series;
+      await addWants([wantRow({ title: s.title, run: s.start_year ? String(s.start_year) : (s.run ?? ''), seriesId: s.id }, issue.issue_number, issue.variant ?? '', issue.id)]);
+      note.replaceChildren(
+        'On your wanted list. It comes off by itself once you add this comic. ',
+        h('button', { class: 'linkish', type: 'button', onclick: () => leaveTo?.('#/wanted') }, 'See the wanted list'),
+      );
+      button.textContent = 'Wanted';
+    } catch (e) {
+      note.textContent = e instanceof Error ? e.message : 'Could not add it.';
+      button.disabled = false;
+    }
+  });
+  return h('div', { class: 'add-row' }, button, note);
+}
+
+/** Leaves the lookup for a page of the collection (set while the lookup screen is open). */
+let leaveTo: ((hash: string) => void) | null = null;
+
 export function lookupScreen(root: HTMLElement, back: () => void) {
+  leaveTo = (hash) => {
+    location.hash = hash;
+    back();
+  };
   const results = h('section', { class: 'results', 'aria-live': 'polite' });
   const input = (name: string, attrs: Record<string, string> = {}) =>
     h('input', { name, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', ...attrs }) as HTMLInputElement;
@@ -294,7 +326,7 @@ export function lookupScreen(root: HTMLElement, back: () => void) {
       'header',
       { class: 'screen-header' },
       h('button', { class: 'btn', type: 'button', onclick: () => back() }, '\u2190 Back'),
-      h('h2', {}, 'Look up a comic'),
+      h('h2', {}, 'Comic lookup'),
     ),
     h('main', {}, form, results),
     h(
