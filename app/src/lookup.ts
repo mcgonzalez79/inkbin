@@ -5,6 +5,8 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { addCopy, listBoxes } from './collection';
 import { h } from './dom';
+import { addWants } from './library';
+import { wantRow } from './tally';
 import { supabase } from './supabase';
 
 export type Source = 'metron' | 'comicvine';
@@ -152,6 +154,7 @@ function matchCard(r: Extract<LookupResponse, { status: 'match' }>) {
       h('dl', {}, ...rows.filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v!)])),
       creditLine(r.credit),
       addButton(issue),
+      wantButton(issue),
     ),
   );
 }
@@ -172,6 +175,25 @@ function addButton(issue: SavedIssue) {
     } catch (e) {
       note.textContent = e instanceof Error ? e.message : 'Could not add it.';
     } finally {
+      button.disabled = false;
+    }
+  });
+  return h('div', { class: 'add-row' }, button, note);
+}
+
+/** Type and tap: puts the comic on the wanted list instead (milestone 8). */
+function wantButton(issue: SavedIssue) {
+  const note = h('p', { class: 'muted', 'aria-live': 'polite' });
+  const button = h('button', { class: 'btn', type: 'button' }, 'Want it') as HTMLButtonElement;
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const s = issue.series;
+      await addWants([wantRow({ title: s.title, run: s.start_year ? String(s.start_year) : (s.run ?? ''), seriesId: s.id }, issue.issue_number, issue.variant ?? '', issue.id)]);
+      note.textContent = 'On your wanted list. It comes off by itself once you add this comic.';
+      button.textContent = 'Wanted';
+    } catch (e) {
+      note.textContent = e instanceof Error ? e.message : 'Could not add it.';
       button.disabled = false;
     }
   });

@@ -61,6 +61,20 @@ export interface Backup {
   copies: BackupCopy[];
   series_goals: Array<{ series_id: number; collecting_goal: string | null; issue_count_override: number | null; notes: string | null }>;
   manual_series_goals: Array<{ key: string; collecting_goal: string | null; issue_count_override: number | null; notes: string | null }>;
+  /** Comics picked for the Wanted list (since milestone 8; older backups have none). */
+  wanted: WantedRow[];
+}
+
+/** A wanted_comics row as backed up. */
+export interface WantedRow {
+  series_key: string;
+  series_id: number | null;
+  issue_id: number | null;
+  title: string;
+  run: string;
+  issue: string;
+  variant: string;
+  note: string | null;
 }
 
 export function shownDetails(c: Comic): Record<string, string> {
@@ -83,6 +97,7 @@ export function buildBackup(
   seriesGoals: Backup['series_goals'],
   manualGoals: Backup['manual_series_goals'],
   now = new Date(),
+  wanted: WantedRow[] = [],
 ): Backup {
   return {
     format: BACKUP_FORMAT,
@@ -116,6 +131,7 @@ export function buildBackup(
     })),
     series_goals: seriesGoals,
     manual_series_goals: manualGoals,
+    wanted,
   };
 }
 
@@ -147,6 +163,7 @@ export function parseBackup(text: string): Backup {
     copies: b.copies,
     series_goals: Array.isArray(b.series_goals) ? b.series_goals : [],
     manual_series_goals: Array.isArray(b.manual_series_goals) ? b.manual_series_goals : [],
+    wanted: Array.isArray(b.wanted) ? b.wanted.filter((w) => w && typeof w.series_key === 'string' && typeof w.title === 'string' && typeof w.issue === 'string') : [],
   };
 }
 

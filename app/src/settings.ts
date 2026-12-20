@@ -1,6 +1,6 @@
 // Settings: appearance, backup (JSON), spreadsheet export (CSV), restore, and the account.
 
-import { backupFileName, buildBackup, fingerprint, parseBackup, planRestore, shownDetails, toCsv, type Backup, type BackupCopy, type BoxRow, type FullCopyRow } from './backup';
+import { backupFileName, buildBackup, fingerprint, parseBackup, planRestore, shownDetails, toCsv, type Backup, type BackupCopy, type BoxRow, type FullCopyRow, type WantedRow } from './backup';
 import { h } from './dom';
 import type { Library } from './library';
 import { toComic, yearVerified, plural } from './model';
@@ -37,7 +37,13 @@ const FULL_COLUMNS =
   'issue:issues (id, series_id, issue_number, cover_date, year, variant, printing, genres, characters, cover_image_url, ' +
   'cover_path, variant_art_missing, metron_id, comicvine_id, series:series (id, title, run, publisher, start_year, end_year, total_issues))';
 
-async function loadAll(): Promise<{ rows: FullCopyRow[]; boxes: BoxRow[]; seriesGoals: Backup['series_goals']; manualGoals: Backup['manual_series_goals'] }> {
+async function loadAll(): Promise<{
+  rows: FullCopyRow[];
+  boxes: BoxRow[];
+  seriesGoals: Backup['series_goals'];
+  manualGoals: Backup['manual_series_goals'];
+  wanted: WantedRow[];
+}> {
   const rows: FullCopyRow[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase!.from('copies').select(FULL_COLUMNS).order('id').range(from, from + 999);
@@ -45,10 +51,12 @@ async function loadAll(): Promise<{ rows: FullCopyRow[]; boxes: BoxRow[]; series
     rows.push(...((data ?? []) as unknown as FullCopyRow[]));
     if (!data || data.length < 1000) break;
   }
-  const [boxes, series, manual] = await Promise.all([
+  const [boxes, series, manual, wanted] = await Promise.all([
     supabase!.from('boxes').select('id, name, type, location, sort_order').order('sort_order').order('id'),
     supabase!.from('user_series').select('series_id, collecting_goal, issue_count_override, notes'),
     supabase!.from('user_manual_series').select('key, collecting_goal, issue_count_override, notes'),
+    // Missing until the wanted_comics migration runs.
+    supabase!.from('wanted_comics').select('series_key, series_id, issue_id, title, run, issue, variant, note'),
   ]);
   if (boxes.error) throw new Error(`Could not read your boxes: ${boxes.error.message}`);
   if (series.error) throw new Error(`Could not read your collecting goals: ${series.error.message}`);
@@ -57,6 +65,7 @@ async function loadAll(): Promise<{ rows: FullCopyRow[]; boxes: BoxRow[]; series
     boxes: (boxes.data ?? []) as BoxRow[],
     seriesGoals: (series.data ?? []) as Backup['series_goals'],
     manualGoals: (manual.data ?? []) as Backup['manual_series_goals'],
+    wanted: (wanted.data ?? []) as WantedRow[],
   };
 }
 
@@ -87,6 +96,16 @@ async function restore(backup: Backup, userId: string, progress: (text: string) 
   progress('Reading your collection\u2026');
   const now = await loadAll();
   const have = new Set(now.rows.map((r) => fingerprint(shownDetails(toComic(r)), r.added_at)));
+
+  // Comics picked for the Wanted list: added where the same one isn't picked already.
+  if (backup.wanted.length) {
+    progress('Restoring your wanted list\u2026');
+    const rows = backup.wanted.map((w) => ({ ...w, series_id: null, issue_id: null, run: w.run ?? '', variant: w.variant ?? '' }));
+    for (const part of chunks(rows, 200)) {
+      const { error } = await supabase!.from('wanted_comics').upsert(part, { onConflict: 'user_id,series_key,issue,variant', ignoreDuplicates: true });
+      if (error) console.warn('Could not restore the wanted list', error);
+    }
+  }
 
   // Find each backed-up comic's database issue: by its id, else by its Metron or Comic Vine id.
   progress('Finding the comics in the database\u2026');
@@ -220,7 +239,7 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
     busy(backupBtn, async () => {
       say('Making the backup\u2026');
       const all = await loadAll();
-      const backup = buildBackup(all.rows, all.boxes, all.seriesGoals, all.manualGoals);
+      const backup = buildBackup(all.rows, all.boxes, all.seriesGoals, all.manualGoals, new Date(), all.wanted);
       download(backupFileName('backup', 'json'), 'application/json', JSON.stringify(backup, null, 1));
       try {
         localStorage.setItem(`inkbin.lastBackup.${o.userId}`, new Date().toISOString());

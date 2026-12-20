@@ -1854,3 +1854,79 @@ button.hbar:hover .hbar-track i {
 .value-row {
   grid-template-columns: 40px 1fr 6.5em;
 }
+
+/* Comics picked for the wanted list */
+button.slot.gap {
+  cursor: pointer;
+  width: 100%;
+}
+.slot.gap--wanted {
+  border-style: solid;
+  background: color-mix(in srgb, var(--hot) 12%, transparent);
+}
+.want-here {
+  margin: 10px 0;
+}
+.want-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.wanted-row .want-chips {
+  grid-column: 1 / -1;
+}
+.want-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px 2px 10px;
+  border: var(--border) solid var(--hot);
+  border-radius: 999px;
+  color: var(--hot);
+  font-weight: 700;
+  font-size: 14px;
+}
+.want-chip button {
+  min-width: 32px;
+  min-height: 32px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 999px;
+}
+.want-add {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 8px;
+  align-items: center;
+}
+.want-add label {
+  grid-column: 1 / -1;
+}
+.want-add input,
+.want-form input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 16px var(--font-body);
+}
+.want-form h3 {
+  margin-top: 0;
+}
+.want-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.wanted-row .missing-line small {
+  font-weight: 400;
+}

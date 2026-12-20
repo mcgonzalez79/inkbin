@@ -3,7 +3,7 @@
 
 import { comicTitle, openSheet, thumb } from './comic';
 import { h } from './dom';
-import { signComics, updateCopies, type Library } from './library';
+import { addWants, removeWant, signComics, updateCopies, type Library } from './library';
 import { money, plural, type Comic, type Series } from './model';
 import {
   byDecade,
@@ -15,9 +15,13 @@ import {
   totals,
   unvalued,
   valueChange,
+  parseIssueList,
   wanted,
   wantedText,
+  wantLabel,
+  wantRow,
   type Bar,
+  type Want,
 } from './tally';
 
 export interface StatsHooks {
@@ -80,7 +84,13 @@ export function statsPage(lib: Library, hooks: StatsHooks): Array<Node | string>
     row('Series', String(t.series)),
     row('Average value', t.valued ? h('span', {}, price(t.average), h('small', {}, `across ${plural(t.valued, 'comic')} with a value`)) : '\u2013'),
     row('Most valuable', comic(t.mostValuable, t.mostValuable ? price(t.mostValuable.value) : '')),
-    row('Missing issues', t.missing ? link(`${t.missing} from full runs`, () => go('#/wanted')) : link('None', () => go('#/wanted'))),
+    row(
+      'Wanted',
+      link(
+        t.wanted ? `${plural(t.wanted, 'comic')}${t.missing && t.missing < t.wanted ? `, ${t.missing} from full runs` : ''}` : 'Nothing yet',
+        () => go('#/wanted'),
+      ),
+    ),
     row(
       'Years to check',
       t.yearsToCheck ? link(plural(t.yearsToCheck, 'comic'), () => hooks.openYears(lib.series.filter((s) => s.yearsToCheck > 0))) : 'None',
@@ -147,11 +157,43 @@ function chart(title: string, bars: Bar[], fmt: (n: number) => string = String, 
 // ---------------------------------------------------------------- wanted list
 
 export function wantedPage(lib: Library, hooks: StatsHooks): Array<Node | string> {
-  const list = wanted(lib.series);
+  const list = wanted(lib.series, lib.wants);
   const total = list.reduce((s, w) => s + w.count, 0);
+  const gaps = list.reduce((s, w) => s + w.gapCount, 0);
   const note = h('p', { class: 'small muted', 'aria-live': 'polite' });
-  const unknownLength = list.filter((w) => !w.series.total).length;
+  const error = h('p', { class: 'error', role: 'alert' });
+  error.hidden = true;
+  const fail = (e: unknown) => {
+    error.textContent = e instanceof Error ? e.message : 'Something went wrong.';
+    error.hidden = false;
+  };
+  const unknownLength = list.filter((w) => w.gapCount && w.series && !w.series.total).length;
   const fullRuns = lib.series.filter((s) => s.goal === 'full_run').length;
+
+  const pick = (w: Want) =>
+    h(
+      'span',
+      { class: 'want-chip' },
+      wantLabel(w),
+      h(
+        'button',
+        {
+          type: 'button',
+          'aria-label': `Take ${wantLabel(w)} off the list`,
+          onclick: async (e: Event) => {
+            (e.currentTarget as HTMLButtonElement).disabled = true;
+            try {
+              await removeWant(w.id);
+              await hooks.changed();
+            } catch (err) {
+              fail(err);
+            }
+          },
+        },
+        '\u00d7',
+      ),
+    );
+
   return [
     back('\u2190 Stats', '#/stats'),
     h(
@@ -159,13 +201,18 @@ export function wantedPage(lib: Library, hooks: StatsHooks): Array<Node | string
       { class: 'section' },
       h('h2', {}, 'Wanted list'),
       list.length
-        ? h('p', {}, `${plural(total, 'issue')} missing from ${list.length} full-run series.`)
+        ? h(
+            'p',
+            {},
+            `${plural(total, 'comic')} from ${list.length} series` +
+              (gaps && gaps < total ? `: ${gaps} missing from full runs, ${total - gaps} picked by you.` : gaps ? ', all missing from full runs.' : ', all picked by you.'),
+          )
         : h(
             'p',
             { class: 'muted' },
             fullRuns
-              ? 'Nothing missing. Every full run you\u2019re collecting is complete.'
-              : 'No full runs yet. Set a series to \u201cFull run\u201d on its page and its missing issues show up here.',
+              ? 'Nothing wanted. Every full run you\u2019re collecting is complete.'
+              : 'Nothing here yet. Set a series to \u201cFull run\u201d and its missing issues show up here, or pick single comics below.',
           ),
       list.length
         ? h(
@@ -190,13 +237,17 @@ export function wantedPage(lib: Library, hooks: StatsHooks): Array<Node | string
           )
         : '',
       note,
+      error,
       ...list.map((w) =>
         h(
           'div',
           { class: 'wanted-row' },
-          h('button', { class: 'linkish', type: 'button', onclick: () => hooks.openSeries(w.series) }, w.series.name),
-          h('span', { class: 'small muted' }, plural(w.count, 'issue')),
-          h('p', { class: 'missing-line' }, w.ranges),
+          w.series
+            ? h('button', { class: 'linkish', type: 'button', onclick: () => hooks.openSeries(w.series!) }, w.name)
+            : h('strong', {}, w.name),
+          h('span', { class: 'small muted' }, plural(w.count, 'comic')),
+          w.ranges ? h('p', { class: 'missing-line' }, w.ranges, h('small', { class: 'muted' }, ' gaps in the full run')) : '',
+          w.picks.length ? h('div', { class: 'want-chips' }, ...w.picks.map(pick)) : '',
         ),
       ),
       unknownLength
@@ -207,7 +258,73 @@ export function wantedPage(lib: Library, hooks: StatsHooks): Array<Node | string
           )
         : '',
     ),
+    wantForm(lib, hooks),
   ];
+}
+
+/** Pick comics by hand: a series (yours or a new one) and issue numbers. */
+function wantForm(lib: Library, hooks: StatsHooks) {
+  const named = lib.series.filter((s) => s.key !== 'm:|');
+  const series = h('input', { type: 'text', list: 'want-series', autocomplete: 'off', placeholder: 'Amazing Spider-Man' }) as HTMLInputElement;
+  const run = h('input', { type: 'text', autocomplete: 'off', placeholder: 'year or volume' }) as HTMLInputElement;
+  const issues = h('input', { type: 'text', autocomplete: 'off', inputmode: 'text', placeholder: '129, 300\u2013302' }) as HTMLInputElement;
+  const variant = h('input', { type: 'text', autocomplete: 'off', placeholder: 'any cover' }) as HTMLInputElement;
+  const error = h('p', { class: 'error', role: 'alert' });
+  error.hidden = true;
+  const datalist = h('datalist', { id: 'want-series' }, ...named.map((s) => h('option', { value: s.name })));
+  const submit = h('button', { class: 'btn btn--primary', type: 'submit' }, 'Add to wanted') as HTMLButtonElement;
+  return h(
+    'form',
+    {
+      class: 'section card want-form',
+      onsubmit: async (e: Event) => {
+        e.preventDefault();
+        error.hidden = true;
+        const name = series.value.trim();
+        if (!name) {
+          error.textContent = 'Type the series first.';
+          error.hidden = false;
+          return;
+        }
+        let numbers: string[];
+        try {
+          numbers = parseIssueList(issues.value);
+        } catch (err) {
+          error.textContent = err instanceof Error ? err.message : 'Check the issue numbers.';
+          error.hidden = false;
+          return;
+        }
+        if (!numbers.length) {
+          error.textContent = 'Type at least one issue number.';
+          error.hidden = false;
+          return;
+        }
+        // A series you own, picked by its name as shown or by title and run; else a new one, as typed.
+        const own =
+          named.find((s) => s.name.toLowerCase() === name.toLowerCase() && !run.value.trim()) ??
+          named.find((s) => s.title.toLowerCase() === name.toLowerCase() && s.run.toLowerCase() === run.value.trim().toLowerCase()) ??
+          (run.value.trim() ? undefined : named.filter((s) => s.title.toLowerCase() === name.toLowerCase()).length === 1 ? named.find((s) => s.title.toLowerCase() === name.toLowerCase()) : undefined);
+        const target = own ? { key: own.key, title: own.title, run: own.run, seriesId: own.seriesId } : { title: name, run: run.value };
+        submit.disabled = true;
+        try {
+          await addWants(numbers.map((n) => wantRow(target, n, variant.value)));
+          await hooks.changed();
+        } catch (err) {
+          error.textContent = err instanceof Error ? err.message : 'Could not add them.';
+          error.hidden = false;
+          submit.disabled = false;
+        }
+      },
+    },
+    h('h3', {}, 'Want a comic'),
+    h('p', { class: 'small muted' }, 'For single comics you\u2019re hunting for, from any series. Each comes off the list once you add it to your collection.'),
+    datalist,
+    h('label', { class: 'field' }, h('span', {}, 'Series'), series),
+    h('div', { class: 'want-grid' }, h('label', { class: 'field' }, h('span', {}, 'Run (optional)'), run), h('label', { class: 'field' }, h('span', {}, 'Variant (optional)'), variant)),
+    h('label', { class: 'field' }, h('span', {}, 'Issues'), issues, h('small', { class: 'muted' }, 'One or several: 129, 300\u2013302')),
+    error,
+    submit,
+  );
 }
 
 // ---------------------------------------------------------------- duplicates
