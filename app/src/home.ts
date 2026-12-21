@@ -231,7 +231,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
             'div',
             { class: 'section-head' },
             h('h2', {}, 'All series'),
-            h('a', { class: 'btn btn--small wanted-btn', href: '#/wanted' }, 'Wanted', want ? h('span', { class: 'count-badge' }, String(want)) : ''),
+            h('a', { class: 'btn btn--small wanted-btn', href: '#/wanted' }, 'Wanted list', want ? h('span', { class: 'count-badge' }, String(want)) : ''),
           ),
           ...items.map(seriesCard),
           nav,
