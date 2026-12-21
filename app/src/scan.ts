@@ -2,11 +2,12 @@
 // reading; the owner slides one comic after another past it, with no button per comic.
 // Each read beeps, buzzes and shows a toast, and is queued for a background lookup.
 
-import { DuplicateGuard, describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode';
+import { describeBarcode, parseComicBarcode } from './barcode';
+import { beeper, cameraProblem, openCamera, type Camera } from './camera';
 import { listBoxes, missingChanges, seriesWithoutGoal, type Box } from './collection';
 import type { HomeAction } from './home';
 import { plural } from './model';
-import { decode, readAddOnNear, warmUpDecoder } from './decoder';
+import { warmUpDecoder } from './decoder';
 import { h } from './dom';
 import {
   addAnotherCopy,
@@ -104,43 +105,6 @@ function alertLine(parent: HTMLElement, text: string) {
   parent.append(h('span', { class: 'error', role: 'alert' }, text));
 }
 
-/** A short beep, made on the spot so there is no sound file to load. */
-function beeper() {
-  let ctx: AudioContext | null = null;
-  return {
-    /** Call from a tap, so the browser lets the page make sound. */
-    unlock() {
-      try {
-        ctx ??= new AudioContext();
-        void ctx.resume();
-      } catch {
-        ctx = null;
-      }
-    },
-    beep(freq = 1760, ms = 90) {
-      if (!ctx) return;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.18, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + ms / 1000);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + ms / 1000);
-    },
-  };
-}
-
-function cameraProblem(e: unknown): string {
-  const name = (e as { name?: string })?.name;
-  if (!window.isSecureContext) return 'The camera only works over HTTPS. Open the app from its https:// address.';
-  if (!navigator.mediaDevices?.getUserMedia) return 'This browser can\u2019t use the camera. Try Safari or Chrome.';
-  if (name === 'NotAllowedError') return 'Camera access was refused. Allow the camera for this site in your browser\u2019s settings, then try again.';
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No camera was found.';
-  if (name === 'NotReadableError') return 'The camera is busy in another app. Close it and try again.';
-  return `The camera could not start${e instanceof Error ? `: ${e.message}` : '.'}`;
-}
-
 /** Back to home, optionally opening the review queue or the goal sheet there. */
 export type Back = (next?: HomeAction) => void;
 
@@ -211,85 +175,13 @@ async function runSession(
   failed: (message: string) => void,
 ) {
   const session = newSession();
-  const guard = new DuplicateGuard(4000);
   let setAside = 0;
-  let stream: MediaStream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-    });
-  } catch (e) {
-    console.error('camera failed', e);
-    return failed(cameraProblem(e));
-  }
-
-  const video = h('video', { class: 'scanner-video', playsinline: true, muted: true, autoplay: true }) as HTMLVideoElement;
-  video.muted = true;
-  video.srcObject = stream;
-  const track = stream.getVideoTracks()[0];
-
-  let wakeLock: { release(): Promise<void> } | null = null;
-  const lockScreen = async () => {
-    try {
-      wakeLock = await (navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } })
-        .wakeLock?.request('screen') ?? null;
-    } catch {
-      wakeLock = null;
-    }
-  };
-  void lockScreen();
-
   const count = h('span', { class: 'scanner-count' }, '0 added');
-  const status = h('p', { class: 'scanner-status', 'aria-live': 'polite' }, 'Point the camera at a barcode');
   const toast = h('div', { class: 'toast', role: 'status' });
   toast.hidden = true;
   const recent = h('ul', { class: 'scan-list scan-list--overlay' });
   const asideBtn = h('button', { class: 'btn', type: 'button' }, 'No barcode') as HTMLButtonElement;
-  // Shown when the barcode is read but its 5-digit code isn't: type it, or add the comic without it.
-  const addOnInput = h('input', {
-    inputmode: 'numeric',
-    pattern: '[0-9]*',
-    maxlength: '5',
-    placeholder: '00111',
-    autocomplete: 'off',
-    'aria-label': 'The 5-digit code beside the barcode',
-  }) as HTMLInputElement;
-  const addTyped = h('button', { class: 'btn btn--primary', type: 'button' }, 'Add') as HTMLButtonElement;
-  const addWithout = h('button', { class: 'btn', type: 'button' }, 'Add without it') as HTMLButtonElement;
-  const noAddOn = h(
-    'div',
-    { class: 'scanner-addon' },
-    h('p', { class: 'scanner-status' }, 'Can\u2019t read the small 5-digit code? Type it:'),
-    h('div', { class: 'addon-entry' }, addOnInput, addTyped, addWithout),
-  );
-  noAddOn.hidden = true;
 
-  let torchOn = false;
-  const caps = (track.getCapabilities?.() ?? {}) as MediaTrackCapabilities & { torch?: boolean };
-  const torchBtn = caps.torch
-    ? (h(
-        'button',
-        {
-          class: 'btn',
-          type: 'button',
-          'aria-pressed': 'false',
-          onclick: async () => {
-            torchOn = !torchOn;
-            try {
-              await track.applyConstraints({ advanced: [{ torch: torchOn } as MediaTrackConstraintSet] });
-              torchBtn!.setAttribute('aria-pressed', String(torchOn));
-              torchBtn!.textContent = torchOn ? 'Light off' : 'Light';
-            } catch {
-              torchOn = false;
-            }
-          },
-        },
-        'Light',
-      ) as HTMLButtonElement)
-    : null;
-
-  let running = true;
   let toastTimer = 0;
   const showToast = (text: string) => {
     toast.textContent = text;
@@ -297,6 +189,24 @@ async function runSession(
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => (toast.hidden = true), 2200);
   };
+
+  let camera: Camera;
+  try {
+    camera = await openCamera({
+      addLabel: 'Add',
+      withoutLabel: 'Add without it',
+      onBarcode: (barcode) => {
+        sound.beep();
+        navigator.vibrate?.(60);
+        enqueue(barcode.digits, boxId, session);
+        showToast(`${describeBarcode(barcode)} scanned`);
+        camera.status.textContent = 'Got it. Next comic.';
+      },
+    });
+  } catch (e) {
+    console.error('camera failed', e);
+    return failed(cameraProblem(e));
+  }
 
   const added = () => sessionItems(session).reduce((n, i) => n + i.copyIds.length + (isPending(i) ? 1 : 0), 0);
   const renderRecent = () => {
@@ -319,141 +229,34 @@ async function runSession(
     showToast('Set aside for a cover photo or Comic lookup');
   });
 
-  // A UPC read without its add-on: say "Hold steady", and after a few seconds offer to add it anyway.
-  let holding: { barcode: ComicBarcode; since: number } | null = null;
-  const closeNoAddOn = () => {
-    holding = null;
-    addOnInput.value = '';
-    addOnInput.blur();
-    noAddOn.hidden = true;
-  };
-  const typing = () => document.activeElement === addOnInput || addOnInput.value !== '';
-  addOnInput.addEventListener('input', () => (addOnInput.value = addOnInput.value.replace(/\D/g, '').slice(0, 5)));
-  addOnInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') addTyped.click();
-  });
-  addTyped.addEventListener('click', () => {
-    if (!holding) return;
-    const typed = parseComicBarcode(holding.barcode.upc, addOnInput.value);
-    if (!typed?.addOn) {
-      status.textContent = 'Type all 5 digits of the small code.';
-      return;
-    }
-    accept(typed, true);
-    closeNoAddOn();
-  });
-  addWithout.addEventListener('click', () => {
-    if (!holding) return;
-    accept(holding.barcode, true);
-    closeNoAddOn();
-  });
-
-  const accept = (barcode: ComicBarcode, force = false) => {
-    if (!guard.accept(barcode.digits) && !force) return;
-    sound.beep();
-    navigator.vibrate?.(60);
-    enqueue(barcode.digits, boxId, session);
-    showToast(`${describeBarcode(barcode)} scanned`);
-    status.textContent = 'Got it. Next comic.';
-  };
-
+  let running = true;
   const finish = () => {
     if (!running) return;
     running = false;
-    stream.getTracks().forEach((t) => t.stop());
-    void wakeLock?.release().catch(() => undefined);
-    document.removeEventListener('visibilitychange', onVisible);
+    camera.stop();
     stopListening();
     clearTimeout(toastTimer);
     void summaryScreen(root, session, setAside, back);
   };
-  const onVisible = () => {
-    if (document.visibilityState === 'visible') void lockScreen();
-  };
-  document.addEventListener('visibilitychange', onVisible);
 
   root.replaceChildren(
     h(
       'div',
       { class: 'scanner' },
-      video,
+      camera.video,
       h('div', { class: 'scanner-guide', 'aria-hidden': 'true' }),
       h(
         'div',
         { class: 'scanner-top' },
         count,
-        h('div', { class: 'scanner-top-buttons' }, torchBtn, h('button', { class: 'btn btn--primary', type: 'button', onclick: finish }, 'Done')),
+        h('div', { class: 'scanner-top-buttons' }, camera.torch, h('button', { class: 'btn btn--primary', type: 'button', onclick: finish }, 'Done')),
       ),
       toast,
-      h('div', { class: 'scanner-bottom' }, status, noAddOn, recent, h('div', { class: 'scanner-buttons' }, asideBtn)),
+      h('div', { class: 'scanner-bottom' }, camera.status, camera.addOnEntry, recent, h('div', { class: 'scanner-buttons' }, asideBtn)),
     ),
   );
   renderRecent();
-
-  // Read frames as fast as the reader keeps up, at most about 8 a second.
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  const MAX_SIDE = 1280;
-  let lastNoAddOn = 0;
-  let lastCloser = 0;
-  while (running) {
-    const started = performance.now();
-    if (video.readyState >= 2 && document.visibilityState === 'visible' && video.videoWidth) {
-      const scale = Math.min(1, MAX_SIDE / Math.max(video.videoWidth, video.videoHeight));
-      canvas.width = Math.round(video.videoWidth * scale);
-      canvas.height = Math.round(video.videoHeight * scale);
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      try {
-        const codes = await decode(ctx.getImageData(0, 0, canvas.width, canvas.height));
-        if (!running) break;
-        const parsed = codes.map((c) => ({ code: c, barcode: parseComicBarcode(c.text, c.addOn) }));
-        let full = parsed.flatMap((p) => (p.barcode?.addOn ? [p.barcode] : []));
-        const bareHit = parsed.find((p) => p.barcode && !p.barcode.addOn);
-        // Only the UPC: look again, closer, at full camera resolution, for the small code.
-        if (!full.length && bareHit && performance.now() - lastCloser > 350) {
-          lastCloser = performance.now();
-          const near = await readAddOnNear(
-            video,
-            video.videoWidth,
-            video.videoHeight,
-            bareHit.code.box.map((p) => ({ x: p.x / scale, y: p.y / scale })),
-          ).catch(() => null);
-          if (!running) break;
-          const closer = near && parseComicBarcode(near.text, near.addOn);
-          if (closer?.addOn && closer.upc === bareHit.barcode!.upc) full = [closer];
-        }
-        const bare = bareHit?.barcode ?? null;
-        if (full.length) {
-          full.forEach((b) => accept(b));
-          if (!typing()) closeNoAddOn();
-        } else if (bare) {
-          // Only the UPC: keep that comic from counting twice, and wait for the add-on.
-          if (guard.touchUpc(bare.upc)) {
-            // Just counted; it's still in view.
-            lastNoAddOn = Date.now();
-          } else {
-            if (!holding || holding.barcode.upc !== bare.upc) {
-              if (!typing()) holding = { barcode: bare, since: Date.now() };
-            }
-            lastNoAddOn = Date.now();
-            status.textContent = 'Hold steady\u2026 reading the small 5-digit code';
-            if (holding && Date.now() - holding.since > 3000) noAddOn.hidden = false;
-          }
-        } else if (codes.length && parsed.every((b) => !b)) {
-          status.textContent = 'That isn\u2019t a comic\u2019s barcode';
-        } else if (Date.now() - lastNoAddOn > 2500) {
-          status.textContent = 'Point the camera at a barcode';
-          if (holding && Date.now() - lastNoAddOn > 6000 && !typing()) closeNoAddOn();
-        }
-      } catch (e) {
-        console.error('barcode reader failed', e);
-        status.textContent = 'The barcode reader failed to load. Check your connection and try again.';
-        await new Promise((r) => setTimeout(r, 2000));
-      }
-    }
-    const spent = performance.now() - started;
-    await new Promise((r) => setTimeout(r, Math.max(16, 120 - spent)));
-  }
+  camera.start();
 }
 
 /** End of a session: what was added, what needs review, and how missing counts changed. */

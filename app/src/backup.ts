@@ -37,6 +37,8 @@ export interface BackupCopy {
     condition: string | null;
     condition_source: string | null;
     estimated_value: number | null;
+    /** Since milestone 10.6; older backups have none. */
+    price_paid?: number | null;
     value_source: string | null;
     value_updated_at: string | null;
     year_source: string | null;
@@ -114,6 +116,7 @@ export function buildBackup(
         condition: r.condition,
         condition_source: r.condition_source,
         estimated_value: r.estimated_value === null ? null : Number(r.estimated_value),
+        ...(r.price_paid === null || r.price_paid === undefined ? {} : { price_paid: Number(r.price_paid) }),
         value_source: r.value_source,
         value_updated_at: r.value_updated_at,
         year_source: r.year_source,
@@ -235,6 +238,8 @@ export function planRestore(
         condition: c.copy.condition,
         condition_source: c.copy.condition_source,
         estimated_value: c.copy.estimated_value,
+        // Left out when there is none, so a restore works before the price_paid migration.
+        ...(typeof c.copy.price_paid === 'number' ? { price_paid: c.copy.price_paid } : {}),
         value_source: c.copy.value_source,
         value_updated_at: c.copy.value_updated_at,
         year_source: c.copy.year_source,
@@ -281,6 +286,7 @@ export const CSV_COLUMNS = [
   'In database',
   'Barcode',
   'Added',
+  'Price paid',
 ];
 
 export function toCsv(comics: Comic[], boxName: (id: number | null) => string, checked: (c: Comic) => boolean): string {
@@ -309,6 +315,7 @@ export function toCsv(comics: Comic[], boxName: (id: number | null) => string, c
         c.foundInDatabase ? 'yes' : 'no',
         typeof c.manual.barcode === 'string' ? c.manual.barcode : '',
         new Date(c.addedAt).toISOString().slice(0, 10),
+        c.paid === null ? '' : c.paid.toFixed(2),
       ]
         .map(csvCell)
         .join(','),

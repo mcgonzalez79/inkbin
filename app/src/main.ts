@@ -5,7 +5,7 @@ import '@fontsource/atkinson-hyperlegible/400.css';
 import '@fontsource/atkinson-hyperlegible/700.css';
 import './styles.css';
 
-import type { Session } from '@supabase/supabase-js';
+import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
 import { asset, h } from './dom';
 import { lookupScreen } from './lookup';
 import { photoScanScreen } from './photoscan';
@@ -14,6 +14,8 @@ import { scanScreen } from './scan';
 import { collectionScreen, type HomeAction } from './home';
 import { money, plural } from './model';
 import { applyTheme, settingsPage, type Theme } from './settings';
+import { bagIcon, shopScreen } from './shop';
+import { saveCollection, savedCollection, savedUser, startTrip, stopTrip } from './trip';
 import { configProblem, supabase, supabaseUrl } from './supabase';
 
 const root = document.getElementById('app')!;
@@ -172,10 +174,105 @@ function addSheet(go: Record<'scan' | 'photo' | 'type' | 'hand', () => void>) {
 }
 
 let current: ReturnType<typeof collectionScreen> | null = null;
+/** The account whose screens are showing. */
+let shownUser: string | null = null;
+
+// ---------------------------------------------------------------- Shop mode (#/shop)
+
+const SHOP = '#/shop';
+let closeShop: (() => void) | null = null;
+
+/** Opens Shop mode. It has its own address, so the phone's back gesture leaves it. */
+function openShop(userId: string) {
+  current?.stop();
+  current = null;
+  closeShop?.();
+  clearTimeout(slowLoad);
+  shownUser = userId;
+  startQueue(userId);
+  startTrip(userId);
+  closeShop = shopScreen(root, {
+    userId,
+    exit: () => {
+      history.replaceState(null, '', `${location.pathname}${location.search}#/`);
+      leaveShop();
+    },
+  });
+}
+
+function leaveShop() {
+  closeShop?.();
+  closeShop = null;
+  void begin();
+}
+
+window.addEventListener('hashchange', () => {
+  if (closeShop && location.hash !== SHOP) leaveShop();
+  // Only from the collection's own pages: a scan in progress keeps the screen.
+  else if (!closeShop && location.hash === SHOP && current && shownUser) openShop(shownUser);
+});
+
+/**
+ * No signal when the app opens: signing in can't be checked and the collection can't load,
+ * but Shop mode works from the copy saved on this phone.
+ */
+function offlineScreen(userId: string, stillLoading = false) {
+  if (!stillLoading) {
+    current?.stop();
+    current = null;
+  }
+  shownUser = userId;
+  show(
+    h(
+      'main',
+      { class: 'signin' },
+      lockup('large'),
+      h(
+        'div',
+        { class: 'card' },
+        h('h2', {}, stillLoading ? 'Weak signal' : 'No signal'),
+        h('p', {}, `${stillLoading ? 'Your collection is taking a while to load.' : 'Your collection can\u2019t load right now.'} Shop mode still works, from the copy saved on this phone.`),
+        h('div', { class: 'actions' }, shopButton(() => openShop(userId)), h('button', { class: 'btn btn--block', type: 'button', onclick: () => void begin() }, 'Try again')),
+      ),
+    ),
+  );
+}
+
+function shopButton(onclick?: () => void) {
+  return h(
+    'a',
+    {
+      class: 'btn btn--big btn--shop',
+      href: SHOP,
+      ...(onclick
+        ? {
+            onclick: (e: Event) => {
+              e.preventDefault();
+              history.pushState(null, '', SHOP);
+              onclick();
+            },
+          }
+        : {}),
+    },
+    bagIcon(),
+    'Shop',
+  );
+}
+
+/** Runs out when the collection hasn't loaded after a while. */
+let slowLoad = 0;
 
 async function home(session: Session, next?: HomeAction) {
   startQueue(session.user.id);
+  startTrip(session.user.id);
+  if (location.hash === SHOP) return openShop(session.user.id);
+  shownUser = session.user.id;
   current?.stop();
+  // Shop Wi-Fi often connects and then hangs. The collection still shows if it does arrive.
+  clearTimeout(slowLoad);
+  if (savedUser() === session.user.id) {
+    slowLoad = window.setTimeout(() => !closeShop && shownUser === session.user.id && offlineScreen(session.user.id, true), 8000);
+  }
   // Screens hand back an action (review, goals) or nothing; a stray click event counts as nothing.
   const goHome = (action?: HomeAction) =>
     void home(session, action && typeof action === 'object' && ('review' in action || 'goals' in action) ? action : undefined);
@@ -184,6 +281,9 @@ async function home(session: Session, next?: HomeAction) {
     .select('account_type, theme')
     .eq('user_id', session.user.id)
     .maybeSingle();
+
+  // Shop mode was opened, or someone signed out, while this was loading.
+  if (closeShop || shownUser !== session.user.id) return;
 
   let theme = (settings?.theme ?? 'device') as Theme;
   applyTheme(theme);
@@ -200,8 +300,8 @@ async function home(session: Session, next?: HomeAction) {
     if (n > failed.length) {
       parts.push(
         pause
-          ? `${plural(n - failed.length, 'barcode')} waiting. ${pause.reason} Carrying on in ${Math.max(1, Math.ceil((pause.until - Date.now()) / 1000))} s.`
-          : `${plural(n - failed.length, 'barcode')} still to look up. They finish in the background.`,
+          ? `${plural(n - failed.length, 'comic')} waiting. ${pause.reason} Carrying on in ${Math.max(1, Math.ceil((pause.until - Date.now()) / 1000))} s.`
+          : `${plural(n - failed.length, 'comic')} still to look up. They finish in the background.`,
       );
     }
     if (failed.length) {
@@ -209,7 +309,7 @@ async function home(session: Session, next?: HomeAction) {
         h(
           'span',
           { class: 'queue-failed' },
-          `${plural(failed.length, 'barcode')} couldn\u2019t be looked up${failed[0].message ? `: ${failed[0].message}` : '.'} `,
+          `${plural(failed.length, 'comic')} couldn\u2019t be looked up${failed[0].message ? `: ${failed[0].message}` : '.'} `,
           h('button', { class: 'btn btn--small', type: 'button', onclick: () => retryAll() }, 'Retry'),
         ),
       );
@@ -248,6 +348,16 @@ async function home(session: Session, next?: HomeAction) {
     userId: session.user.id,
     isDemo: settings?.account_type === 'demo',
     next,
+    loaded: (lib) => {
+      clearTimeout(slowLoad);
+      saveCollection(session.user.id, lib);
+    },
+    failed: () => {
+      clearTimeout(slowLoad);
+      const box = h('div', { class: 'actions' }, h('button', { class: 'btn btn--block', type: 'button', onclick: () => void begin() }, 'Try again'));
+      void savedCollection(session.user.id).then((s) => s && box.prepend(h('p', {}, 'Shop mode still works, from the copy saved on this phone.'), shopButton()));
+      return box;
+    },
     settings: (lib, changed) =>
       settingsPage({
         lib,
@@ -300,19 +410,24 @@ async function home(session: Session, next?: HomeAction) {
               'div',
               { class: 'actions' },
               h(
-                'button',
-                {
-                  class: 'btn btn--primary btn--block btn--big',
-                  type: 'button',
-                  onclick: () =>
-                    addSheet({
-                      scan: () => leave(() => void scanScreen(root, goHome)),
-                      photo: () => leave(() => void photoScanScreen(root, goHome)),
-                      type: () => leave(() => lookupScreen(root, goHome)),
-                      hand: () => screen.addByHand(),
-                    }),
-                },
-                'Add comics',
+                'div',
+                { class: 'home-buttons' },
+                h(
+                  'button',
+                  {
+                    class: 'btn btn--primary btn--block btn--big',
+                    type: 'button',
+                    onclick: () =>
+                      addSheet({
+                        scan: () => leave(() => void scanScreen(root, goHome)),
+                        photo: () => leave(() => void photoScanScreen(root, goHome)),
+                        type: () => leave(() => lookupScreen(root, goHome)),
+                        hand: () => screen.addByHand(),
+                      }),
+                  },
+                  'Add comics',
+                ),
+                shopButton(),
               ),
               queueLine,
             ),
@@ -320,6 +435,22 @@ async function home(session: Session, next?: HomeAction) {
     },
   });
   current = screen;
+}
+
+/** How long to wait for the sign-in check before offering the saved collection. */
+const SIGN_IN_PATIENCE = 6000;
+
+/** Works out who is signed in and shows their home, Shop mode, or the sign-in page. */
+async function begin() {
+  const saved = savedUser();
+  const check = supabase!.auth.getSession();
+  const slow = new Promise<'slow'>((resolve) => setTimeout(() => resolve('slow'), SIGN_IN_PATIENCE));
+  const answer = saved ? await Promise.race([check, slow]) : await check;
+  if (answer !== 'slow' && answer.data.session) return home(answer.data.session);
+  // Not signed out, just out of reach: an expired sign-in can't be renewed without a signal.
+  const outOfReach = answer === 'slow' || (answer.error && isAuthRetryableFetchError(answer.error)) || !navigator.onLine;
+  if (saved && outOfReach) return location.hash === SHOP ? openShop(saved) : offlineScreen(saved);
+  signIn();
 }
 
 async function start() {
@@ -331,18 +462,24 @@ async function start() {
   }
   if (!supabase) return notConfigured();
 
-  const render = (session: Session | null) => (session ? home(session) : signIn());
-
-  const { data } = await supabase.auth.getSession();
-  await render(data.session);
+  await begin();
 
   supabase.auth.onAuthStateChange((event, session) => {
     if (event === 'SIGNED_OUT') {
       stopQueue();
+      closeShop?.();
+      closeShop = null;
+      stopTrip();
       current?.stop();
       current = null;
+      shownUser = null;
+      clearTimeout(slowLoad);
+      signIn();
     }
-    if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') void render(session);
+    // Coming back to the app reports a sign-in too. For the same account that must not take
+    // the screen away from Shop mode or a scan; only the offline page has something new to show.
+    const waiting = !current && !closeShop && root.querySelector('.signin');
+    if (session && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && (session.user.id !== shownUser || waiting)) void home(session);
   });
 }
 

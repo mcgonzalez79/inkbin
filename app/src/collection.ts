@@ -42,23 +42,36 @@ async function recordScan(fields: Record<string, unknown>) {
   if (error) console.warn('Could not record the scan', error);
 }
 
+/** A clear message when the price_paid column isn't there yet, else null. */
+export const paidError = (message?: string) =>
+  /price_paid/.test(message ?? '')
+    ? 'Saving what you paid needs a database update first (supabase/migrations/20261225000000_price_paid.sql).'
+    : null;
+
+/** Inserts a copy. Without the price_paid column the comic still saves, with the price in its notes. */
+async function insertCopy(row: Record<string, unknown>, paid: number | null) {
+  const insert = (r: Record<string, unknown>) => supabase!.from('copies').insert(r).select('id').single();
+  if (paid === null) return insert(row);
+  const first = await insert({ ...row, price_paid: paid });
+  return first.error && paidError(first.error.message) ? insert({ ...row, notes: `Paid $${paid.toFixed(2)}` }) : first;
+}
+
 /**
  * Saves a copy of a database match. Barcode scans set no grade and use the database's
  * cover as a stock cover. Returns the new copy's id.
  */
-export async function addCopy(issue: SavedIssue, boxId: number | null, barcode?: string): Promise<number> {
-  const { data, error } = await supabase!
-    .from('copies')
-    .insert({
+export async function addCopy(issue: SavedIssue, boxId: number | null, barcode?: string, paid: number | null = null): Promise<number> {
+  const { data, error } = await insertCopy(
+    {
       issue_id: issue.id,
       box_id: boxId,
       photo_source: issue.cover_path || issue.cover_image_url ? 'stock_cover' : null,
       year_source: issue.year ? 'database' : null,
       found_in_database: true,
       needs_review: false,
-    })
-    .select('id')
-    .single();
+    },
+    paid,
+  );
   if (error || !data) throw new Error(`Could not save the comic: ${error?.message}`);
   await followSeries(issue.series_id ?? issue.series.id);
   if (barcode) {
@@ -69,22 +82,23 @@ export async function addCopy(issue: SavedIssue, boxId: number | null, barcode?:
 
 /** What is kept for a scanned comic that needs the owner: the barcode, and any choices found. */
 export interface ReviewDetails {
-  barcode: string;
+  barcode?: string;
   /** From the add-on, when read. */
   issue_number?: string;
+  /** What the owner picked or typed in Shop mode, for a comic without a barcode. */
+  series?: string;
+  run?: string;
+  issue?: string;
+  publisher?: string;
   reason: 'not_found' | 'several_matches';
   choices?: { source: Candidate['source']; id: number; label: string; image: string | null }[];
 }
 
 /** Saves a scanned comic to the review queue, with its barcode, for the owner to sort out later. */
-export async function addForReview(details: ReviewDetails, boxId: number | null): Promise<number> {
-  const { data, error } = await supabase!
-    .from('copies')
-    .insert({ manual_details: details, box_id: boxId, needs_review: true, found_in_database: false })
-    .select('id')
-    .single();
+export async function addForReview(details: ReviewDetails, boxId: number | null, paid: number | null = null): Promise<number> {
+  const { data, error } = await insertCopy({ manual_details: details, box_id: boxId, needs_review: true, found_in_database: false }, paid);
   if (error || !data) throw new Error(`Could not save the comic for review: ${error?.message}`);
-  await recordScan({ barcode: details.barcode, status: 'needs_review', copy_id: data.id });
+  if (details.barcode) await recordScan({ barcode: details.barcode, status: 'needs_review', copy_id: data.id });
   return data.id;
 }
 

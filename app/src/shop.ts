@@ -1,0 +1,1050 @@
+// Shop mode: standing at a back-issue bin, "should I buy this?". Scan a comic (or pick its series
+// and type the number) and one big card says want it, have it already, or not in the collection.
+// Everything you own or want is answered from the phone, with no signal (see trip.ts, verdict.ts).
+
+import { describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode';
+import { beeper, cameraProblem, openCamera, type Camera } from './camera';
+import { choiceButton } from './comic';
+import { warmUpDecoder } from './decoder';
+import { h } from './dom';
+import { issueCover, loadLibrary, removeWantRow, savedIssue, signComics, thumbUrl, type Library } from './library';
+import { runLookup, type LookupRequest, type LookupResponse, type SavedIssue } from './lookup';
+import { sameRun } from './missinginfo';
+import { boxIdOf, norm, plural, type Comic } from './model';
+import { dequeue, enqueue, isPending, onQueueChange, queueItems, retryAll } from './queue';
+import { supabase } from './supabase';
+import { paidPrice, price, sameIssue, wantRow, type Want, type WantRow } from './tally';
+import {
+  asWant,
+  currentTrip,
+  dropWaitingWant,
+  endTrip,
+  onTripChange,
+  savedCollection,
+  saveCollection,
+  saveTrip,
+  SHOP_SESSION,
+  waitingWants,
+  wantComics,
+  type TripItem,
+} from './trip';
+import {
+  judge,
+  parsePaid,
+  pickList,
+  resolveBarcode,
+  searchSeries,
+  shoppingList,
+  subjectName,
+  subjectOfIssue,
+  tripTotals,
+  verdictLines,
+  type Bought,
+  type PickSeries,
+  type ShopLib,
+  type Subject,
+  type Verdict,
+} from './verdict';
+
+type Tab = 'scan' | 'type' | 'list' | 'trip';
+
+/** A lookup that takes longer than this counts as no signal: shop Wi-Fi often connects and then hangs. */
+const PATIENCE = 12_000;
+const NO_SIGNAL = 'No signal. It will be checked when you\u2019re back online.';
+
+/** A shopping bag, for the Shop button. */
+export function bagIcon(): Element {
+  const span = h('span', { class: 'bag', 'aria-hidden': 'true' });
+  span.innerHTML =
+    '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M5 8h14l-1 12.5H6L5 8z"/><path d="M8.5 11V6.5a3.5 3.5 0 0 1 7 0V11"/></svg>';
+  return span;
+}
+
+const isWant = (w: Want, r: WantRow) => w.seriesKey === r.series_key && w.issue === r.issue && w.variant === r.variant;
+
+const newId = () => `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+async function lookUp(req: LookupRequest): Promise<LookupResponse> {
+  if (!navigator.onLine) return { status: 'error', transient: true, message: NO_SIGNAL };
+  let timer = 0;
+  const slow = new Promise<LookupResponse>((resolve) => {
+    timer = window.setTimeout(() => resolve({ status: 'error', transient: true, message: NO_SIGNAL }), PATIENCE);
+  });
+  const r = await Promise.race([runLookup(req), slow]);
+  clearTimeout(timer);
+  return r;
+}
+
+const HEADLINE: Record<Verdict['kind'], string> = {
+  want: 'You want this',
+  have: 'You already have it',
+  new: 'Not in your collection',
+};
+
+export interface ShopHooks {
+  userId: string;
+  /** Leaves Shop mode for home. */
+  exit: () => void;
+}
+
+/** Opens Shop mode over the whole screen. Returns a function that closes it (camera off, listeners gone). */
+export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
+  warmUpDecoder();
+  const sound = beeper();
+  let closed = false;
+  let tab: Tab = 'scan';
+  let lib: Library | null = null;
+  /** The last try to reach the account failed, whatever the phone says about its connection. */
+  let unreachable = false;
+  let camera: Camera | null = null;
+  let current: TripItem | null = null;
+  /** The card is asking what was paid. */
+  let paying = false;
+  /** When the card last changed, so a tap meant for the card before it doesn't count. */
+  let changedAt = 0;
+
+  const shopLib = (): ShopLib => {
+    const base = lib ?? { comics: [], series: [], wants: [] };
+    const waiting = waitingWants().filter((r) => !base.wants.some((w) => isWant(w, r)));
+    return { comics: base.comics, series: base.series, wants: [...base.wants, ...waiting.map(asWant)] };
+  };
+  /** Shows a new want right away, then loads the list again once the account has it. */
+  const want = (rows: WantRow[]) => {
+    if (lib) lib.wants = [...lib.wants, ...rows.filter((r) => !lib!.wants.some((w) => isWant(w, r))).map((r, i) => asWant(r, 1e6 + i))];
+    void wantComics(rows).then(() => (waitingWants().length ? undefined : refresh()));
+  };
+  const bought = (): Bought[] =>
+    currentTrip().items.flatMap((i) => (i.bought && i.subject ? [{ subject: i.subject, copyId: i.bought.copyId }] : []));
+
+  // ---------------------------------------------------------------- the frame
+
+  const offline = h('span', { class: 'shop-offline', role: 'status' }, 'No signal');
+  offline.hidden = true;
+  const top = h(
+    'header',
+    { class: 'shop-top' },
+    h('h2', {}, 'Shop'),
+    offline,
+    h('button', { class: 'btn btn--small', type: 'button', onclick: () => done() }, 'Done'),
+  );
+  const pane = h('div', { class: 'shop-pane' });
+  const card = h('section', { class: 'shop-card', 'aria-live': 'polite' });
+  card.hidden = true;
+  const tabs = h('nav', { class: 'shop-tabs', 'aria-label': 'Shop mode' });
+  const screen = h('div', { class: 'shop' }, top, h('div', { class: 'shop-main' }, pane, card), tabs);
+  // iPhones only allow sound after a tap.
+  screen.addEventListener('pointerdown', () => sound.unlock());
+
+  const drawTabs = () => {
+    const n = currentTrip().items.filter((i) => i.bought).length;
+    const names: Array<[Tab, string]> = [
+      ['scan', 'Scan'],
+      ['type', 'No barcode'],
+      ['list', 'List'],
+      ['trip', n ? `Trip (${n})` : 'Trip'],
+    ];
+    tabs.replaceChildren(
+      ...names.map(([t, label]) =>
+        h('button', { type: 'button', class: 'shop-tab', onclick: () => open(t), ...(t === tab ? { 'aria-current': 'page' } : {}) }, label),
+      ),
+    );
+  };
+
+  const open = (t: Tab) => {
+    if (t !== tab) closeCard();
+    tab = t;
+    draw();
+  };
+
+  const draw = () => {
+    if (closed) return;
+    offline.hidden = navigator.onLine && !unreachable;
+    drawTabs();
+    pane.className = `shop-pane shop-pane--${tab}`;
+    if (tab === 'scan') drawScan();
+    else if (tab === 'type') drawType();
+    else if (tab === 'list') drawList();
+    else drawTrip();
+    holdCamera();
+  };
+
+  /** The camera only reads on the Scan tab, and not while the card is asking something. */
+  const holdCamera = () => camera?.pause(tab !== 'scan' || paying || current?.state === 'choices');
+
+  // ---------------------------------------------------------------- Scan
+
+  let opening = false;
+  let cameraError = '';
+  const startCamera = async () => {
+    if (camera || opening || closed) return;
+    opening = true;
+    cameraError = '';
+    try {
+      const c = await openCamera({
+        addLabel: 'Check',
+        withoutLabel: 'Skip it',
+        onBarcode: scanned,
+        onEnded: () => {
+          camera?.stop();
+          camera = null;
+          cameraError = 'The camera was turned off.';
+          if (tab === 'scan') draw();
+        },
+      });
+      if (closed) return c.stop();
+      camera = c;
+      if (tab === 'scan') draw();
+      c.start();
+      holdCamera();
+    } catch (e) {
+      console.error('camera failed', e);
+      cameraError = cameraProblem(e);
+      if (tab === 'scan') draw();
+    } finally {
+      opening = false;
+    }
+  };
+
+  function drawScan() {
+    if (camera) {
+      // Already showing: leave the video alone, so it doesn't blink.
+      if (camera.video.isConnected) return;
+      pane.replaceChildren(
+        camera.video,
+        h('div', { class: 'scanner-guide', 'aria-hidden': 'true' }),
+        h('div', { class: 'shop-scan-top' }, camera.status, camera.addOnEntry, camera.torch),
+      );
+      void camera.video.play().catch(() => undefined);
+      return;
+    }
+    pane.replaceChildren(
+      h(
+        'div',
+        { class: 'shop-message' },
+        cameraError ? h('p', { role: 'alert' }, cameraError) : h('p', {}, 'Starting the camera\u2026'),
+        cameraError
+          ? h(
+              'button',
+              {
+                class: 'btn btn--primary',
+                type: 'button',
+                onclick: () => {
+                  cameraError = '';
+                  draw();
+                  void startCamera();
+                },
+              },
+              'Turn the camera on',
+            )
+          : '',
+        cameraError ? h('p', {}, 'You can still use No barcode and List below.') : '',
+      ),
+    );
+  }
+
+  /** Same comic, not bought yet: carry on with it instead of listing it twice. */
+  const remember = (item: TripItem): TripItem => {
+    const trip = currentTrip();
+    if (!trip.startedAt) trip.startedAt = Date.now();
+    trip.items = trip.items.filter(
+      (i) =>
+        i.bought ||
+        !(item.digits
+          ? i.digits === item.digits
+          : !i.digits && i.subject && item.subject && i.subject.seriesKey === item.subject.seriesKey && norm(i.subject.title) === norm(item.subject.title) && sameIssue(i.subject.issue, item.subject.issue) && norm(i.subject.variant) === norm(item.subject.variant)),
+    );
+    trip.items.unshift(item);
+    saveTrip();
+    return item;
+  };
+
+  function scanned(b: ComicBarcode) {
+    // The comic on the card came back into view.
+    if (!card.hidden && current?.digits === b.digits && !current.bought) return;
+    navigator.vibrate?.(60);
+    const known = resolveBarcode(b, shopLib());
+    const item = remember({
+      id: newId(),
+      at: Date.now(),
+      digits: b.digits,
+      state: known ? 'known' : 'checking',
+      subject: known?.subject ?? null,
+      ...(known && !known.exact ? { unverified: true } : {}),
+    });
+    if (camera) camera.status.textContent = 'Point the camera at the next one';
+    showCard(item, true);
+    if (!known?.exact) void identify(item);
+  }
+
+  /** Asks the databases what a scanned or typed comic is, and updates its card. */
+  async function identify(item: TripItem, pick?: LookupRequest) {
+    const s = item.subject;
+    const barcode = item.digits ? parseComicBarcode(item.digits.slice(0, 12), item.digits.slice(12) || null) : null;
+    let r: LookupResponse | { status: 'match'; issue: SavedIssue };
+    if (pick) {
+      r = await lookUp(pick);
+    } else if (barcode) {
+      r = await lookUp({ upc: item.digits });
+    } else if (s) {
+      const saved = s.seriesId && navigator.onLine ? await savedIssue(s.seriesId, s.issue).catch(() => null) : null;
+      r = saved ? { status: 'match', issue: saved } : await lookUp({ series: s.title, issue: s.issue, run: s.run, publisher: s.publisher });
+      const same = r.status === 'choices' ? sameRun(r.choices, s.run) : null;
+      if (same) r = await lookUp({ pick: { source: same.source, id: same.id } });
+    } else return;
+    if (closed || !currentTrip().items.includes(item)) return;
+
+    const before = item.state;
+    delete item.message;
+    switch (r.status) {
+      case 'match': {
+        const found = subjectOfIssue(r.issue);
+        // A series picked from your own list stays what you picked; the lookup only adds the cover and details.
+        const mismatch = !item.digits && s?.seriesKey && (!sameIssue(found.issue, s.issue) || (s.seriesId !== null && s.seriesId !== found.seriesId));
+        if (!mismatch) {
+          item.issue = r.issue;
+          item.cover = r.issue.cover_image_url;
+          if ('credit' in r) item.credit = r.credit;
+          item.subject = !item.digits && s?.seriesKey ? { ...s, seriesId: found.seriesId, publisher: s.publisher || found.publisher } : found;
+          void issueCover(r.issue)
+            .then((url) => {
+              if (url && url !== item.cover) {
+                item.cover = url;
+                if (current === item) drawCard();
+              }
+            })
+            .catch(() => undefined);
+        }
+        delete item.choices;
+        delete item.unverified;
+        item.state = 'known';
+        // Bought before the answer came: note now what it filled.
+        if (item.bought && item.subject && !item.bought.gap && !item.bought.want) {
+          const v = judge(item.subject, shopLib(), []);
+          item.bought.gap = !!v.gap;
+          item.bought.want = v.wants.length > 0;
+        }
+        break;
+      }
+      case 'choices':
+        // Worked out from your own collection already, or picked from it: no need to ask.
+        if (item.unverified || s?.seriesKey) item.state = 'known';
+        else {
+          item.choices = r.choices.slice(0, 8);
+          item.state = 'choices';
+        }
+        break;
+      case 'none':
+        item.state = s ? 'known' : 'unknown';
+        break;
+      default:
+        // No signal, or the database is busy. A comic you own or want has its answer already.
+        item.message = r.status === 'error' && r.transient ? NO_SIGNAL : r.message;
+        item.state = s ? 'known' : r.status === 'demo_limit' || (r.status === 'error' && !r.transient) ? 'unknown' : 'waiting';
+    }
+    saveTrip();
+    if (current === item) {
+      if (paying) return; // don't pull the price box away while typing
+      if (before === 'checking' || before === 'waiting') ring(item);
+      drawCard();
+      holdCamera();
+    }
+    if (tab === 'trip') draw();
+  }
+
+  /** Tries comics that had no signal again, one after another. */
+  let retrying = false;
+  const retryWaiting = async () => {
+    if (retrying || closed || !navigator.onLine) return;
+    retrying = true;
+    try {
+      for (const item of currentTrip().items.filter((i) => !i.bought && (i.state === 'waiting' || i.unverified))) {
+        if (closed) return;
+        await identify(item);
+        if (item.state === 'waiting') return; // still no luck: leave the rest for later
+      }
+    } finally {
+      retrying = false;
+    }
+  };
+
+  // ---------------------------------------------------------------- the verdict card
+
+  const verdictOf = (item: TripItem): Verdict | null => (item.subject ? judge(item.subject, shopLib(), bought()) : null);
+
+  /** A sound for each answer, so you can listen instead of look: up for want, down for have. */
+  const ring = (item: TripItem) => {
+    const v = verdictOf(item);
+    if (!v) return sound.beep(880, 70);
+    if (v.kind === 'want') {
+      sound.beep(1320, 110);
+      setTimeout(() => sound.beep(1980, 160), 130);
+    } else if (v.kind === 'have') {
+      sound.beep(660, 110);
+      setTimeout(() => sound.beep(440, 180), 130);
+    } else sound.beep(1100, 90);
+  };
+
+  const showCard = (item: TripItem, audible = false) => {
+    current = item;
+    paying = false;
+    changedAt = Date.now();
+    card.hidden = false;
+    drawCard();
+    card.scrollTop = 0;
+    holdCamera();
+    if (audible) ring(item);
+  };
+
+  function closeCard() {
+    current = null;
+    paying = false;
+    card.hidden = true;
+    card.replaceChildren();
+    holdCamera();
+  }
+
+  /** Ignores taps in the moment after a new card replaces the one the finger was aimed at. */
+  const tap = (action: (e: Event) => void) => (e: Event) => {
+    if (Date.now() - changedAt < 350) return;
+    action(e);
+  };
+
+  const picture = (src: string | null | undefined) => {
+    if (!src) return h('div', { class: 'cover cover--none' }, 'No cover');
+    const img = h('img', { class: 'cover', src, alt: '', referrerpolicy: 'no-referrer' });
+    // With no signal the picture can't load; the words still do.
+    img.addEventListener('error', () => img.replaceWith(h('div', { class: 'cover cover--none' }, 'No cover')));
+    return img;
+  };
+
+  const copyLine = (c: Comic) => {
+    const box = lib?.boxes.find((b) => b.id === boxIdOf(c, lib!.boxes));
+    return h(
+      'li',
+      {},
+      h('strong', {}, box?.name ?? 'No box'),
+      box?.location ? ` (${box.location})` : '',
+      ...[c.condition, c.value ? `worth ${price(c.value)}` : 'no value typed in', c.variant].filter(Boolean).map((x) => ` \u00b7 ${x}`),
+    );
+  };
+
+  function drawCard() {
+    const item = current;
+    if (!item) return;
+    const v = verdictOf(item);
+    const error = h('p', { class: 'error', role: 'alert' });
+    error.hidden = true;
+    const fail = (e: unknown) => {
+      error.textContent = e instanceof Error ? e.message : 'Something went wrong.';
+      error.hidden = false;
+    };
+
+    const p = item.bought;
+    const kind = p ? 'bought' : (v?.kind ?? 'none');
+    const headline = p
+      ? 'Bought'
+      : v
+        ? HEADLINE[v.kind]
+        : { checking: 'Looking it up\u2026', waiting: 'Not checked yet', choices: 'Which one is it?', unknown: 'Not found', known: '' }[item.state];
+    const barcode = item.digits ? parseComicBarcode(item.digits.slice(0, 12), item.digits.slice(12) || null) : null;
+    const title = item.subject ? subjectName(item.subject) : barcode ? describeBarcode(barcode) : item.digits;
+    const own = v?.copies.find((c) => thumbUrl(c)) ?? null;
+    const lines: string[] = [];
+    if (p) lines.push(p.paid === null ? 'No price typed in.' : `You paid ${paidPrice(p.paid)}.`, p.copyId !== null ? 'It\u2019s in your inbox.' : navigator.onLine && !unreachable ? 'Going into your inbox.' : 'Safe on this phone. It goes into your inbox once there\u2019s a signal.');
+    else if (v) lines.push(...verdictLines(v));
+    if (!v && item.state === 'waiting') lines.push(item.message ?? NO_SIGNAL);
+    if (!v && item.state === 'unknown') lines.push(item.message ?? 'No comic database knows this barcode.');
+    if (item.unverified && !p) lines.push('Worked out from the barcode of another issue you own. Check that the title matches.');
+
+    card.className = `shop-card shop-card--${kind}`;
+    card.replaceChildren(
+      h(
+        'div',
+        { class: 'shop-verdict' },
+        h('h3', {}, headline),
+        h('button', { class: 'shop-x', type: 'button', 'aria-label': 'Close', onclick: () => closeCard() }, '\u2715'),
+      ),
+      h(
+        'div',
+        { class: 'shop-card-body' },
+        h(
+          'div',
+          { class: 'shop-about' },
+          item.state === 'checking' || item.state === 'choices' ? '' : picture(own ? thumbUrl(own) : item.cover),
+          h(
+            'div',
+            {},
+            h('p', { class: 'shop-title' }, title),
+            item.subject?.variant ? h('p', { class: 'muted small' }, item.subject.variant) : '',
+            ...lines.map((l) => h('p', {}, l)),
+            !p && v?.kind !== 'new' && v?.copies.length ? h('ul', { class: 'shop-copies' }, ...v.copies.slice(0, 6).map(copyLine)) : '',
+          ),
+        ),
+        item.state === 'choices' && item.choices
+          ? h(
+              'div',
+              { class: 'choices' },
+              ...item.choices.map((ch) =>
+                choiceButton(
+                  ch.image,
+                  `${ch.series}${ch.startYear ? ` (${ch.startYear})` : ch.volume ? ` (Vol. ${ch.volume})` : ''} #${ch.number}`,
+                  [ch.publisher, ch.coverDate].filter(Boolean).join(' \u00b7 '),
+                  tap(() => {
+                    item.state = 'checking';
+                    drawCard();
+                    void identify(item, { pick: { source: ch.source, id: ch.id, ...(item.digits ? { upc: item.digits } : {}) } });
+                  }) as unknown as () => void,
+                ),
+              ),
+            )
+          : '',
+        paying ? payForm(item, fail) : buttons(item, v, fail),
+        error,
+        item.credit && !paying
+          ? h('p', { class: 'credit' }, 'Data from ', h('a', { href: item.credit.url, target: '_blank', rel: 'noopener' }, item.credit.name), item.credit.license ? `, ${item.credit.license}` : '', '.')
+          : '',
+      ),
+    );
+    // Your own copy's stored cover needs a signed link; get it, then draw again.
+    if (v?.copies.length && !own && navigator.onLine) {
+      void signComics(v.copies)
+        .then(() => current === item && !paying && v.copies.some((c) => thumbUrl(c)) && drawCard())
+        .catch(() => undefined);
+    }
+  }
+
+  function buttons(item: TripItem, v: Verdict | null, fail: (e: unknown) => void): Node {
+    const button = (label: string, action: (e: Event) => void, primary = false) =>
+      h('button', { class: `btn${primary ? ' btn--primary' : ''}`, type: 'button', onclick: tap(action) }, label);
+    if (item.bought) return h('div', { class: 'shop-buttons' }, button('Undo', () => void unbuy(item).catch(fail)), nextButton());
+    if (item.state === 'checking' && !v) return h('div', { class: 'shop-buttons' }, buyButton('Bought it'));
+    if (item.state === 'choices') return h('div', { class: 'shop-buttons' }, buyButton('Bought it, sort it out later'));
+
+    function buyButton(label: string, primary = false) {
+      return button(
+        label,
+        () => {
+          paying = true;
+          holdCamera();
+          drawCard();
+          card.querySelector<HTMLInputElement>('.shop-pay input')?.focus();
+        },
+        primary,
+      );
+    }
+    const out: Node[] = [buyButton(v?.kind === 'have' ? 'Bought another' : 'Bought it', v?.kind !== 'have')];
+    if (item.wanted) {
+      out.push(
+        button('Take off wanted list', async (e) => {
+          (e.currentTarget as HTMLButtonElement | null)?.setAttribute('disabled', '');
+          try {
+            await unwant(item);
+            drawCard();
+          } catch (err) {
+            fail(err);
+          }
+        }),
+      );
+    } else if (v?.kind === 'new' && item.subject?.issue) {
+      out.push(
+        button('Want it', () => {
+          const s = item.subject!;
+          const row = wantRow({ key: v.series?.key ?? s.seriesKey ?? undefined, title: s.title, run: s.run, seriesId: v.series?.seriesId ?? s.seriesId }, s.issue, s.variant, item.issue?.id ?? null);
+          item.wanted = row;
+          saveTrip();
+          want([row]);
+          changedAt = Date.now();
+          drawCard();
+        }),
+      );
+    }
+    if (!v) {
+      out.push(
+        button('Pick the series', () => {
+          const b = parseComicBarcode(item.digits.slice(0, 12), item.digits.slice(12) || null);
+          typed = { ...blank(), number: b?.issue ? String(b.issue) : '', digits: item.digits };
+          open('type');
+        }),
+      );
+      if (item.state === 'waiting') out.push(button('Try again', () => void (checking(item), identify(item))));
+    }
+    return h('div', { class: 'shop-buttons' }, ...out);
+  }
+
+  const checking = (item: TripItem) => {
+    item.state = 'checking';
+    drawCard();
+  };
+
+  const nextButton = () => h('button', { class: 'btn btn--primary', type: 'button', onclick: () => closeCard() }, 'Next comic');
+
+  async function unwant(item: TripItem) {
+    const row = item.wanted!;
+    if (!dropWaitingWant(row)) {
+      if (!navigator.onLine) throw new Error('It needs a signal to come off the list. Try again when you\u2019re back online.');
+      await removeWantRow(row);
+    }
+    if (lib) lib.wants = lib.wants.filter((w) => !isWant(w, row));
+    delete item.wanted;
+    changedAt = Date.now();
+    saveTrip();
+  }
+
+  // ---------------------------------------------------------------- Bought it
+
+  function payForm(item: TripItem, fail: (e: unknown) => void): Node {
+    const input = h('input', { inputmode: 'decimal', placeholder: '4.00', autocomplete: 'off', enterkeyhint: 'done', 'aria-label': 'What you paid, in dollars' }) as HTMLInputElement;
+    const finish = (paid: number | null) => {
+      paying = false;
+      buy(item, paid);
+      changedAt = Date.now();
+      drawCard();
+      holdCamera();
+    };
+    return h(
+      'form',
+      {
+        class: 'shop-pay',
+        onsubmit: (e: Event) => {
+          e.preventDefault();
+          try {
+            finish(parsePaid(input.value));
+          } catch (err) {
+            fail(err);
+          }
+        },
+      },
+      h('label', {}, h('span', {}, 'What did you pay? $'), input),
+      h(
+        'div',
+        { class: 'shop-buttons' },
+        h('button', { class: 'btn btn--primary', type: 'submit' }, 'Save'),
+        h('button', { class: 'btn', type: 'button', onclick: () => finish(null) }, 'Skip the price'),
+        h(
+          'button',
+          {
+            class: 'btn',
+            type: 'button',
+            onclick: () => {
+              paying = false;
+              drawCard();
+              holdCamera();
+            },
+          },
+          'Cancel',
+        ),
+      ),
+    );
+  }
+
+  /** Puts the comic in the inbox through the queue, which waits for a signal if there is none. */
+  function buy(item: TripItem, paid: number | null) {
+    const v = verdictOf(item);
+    const s = item.subject;
+    const inbox = lib?.boxes.find((b) => b.type === 'inbox_bin')?.id ?? null;
+    const wants = (v?.wants ?? []).map(
+      (w): WantRow => ({ series_key: w.seriesKey, series_id: w.seriesId, issue_id: w.issueId, title: w.title, run: w.run, issue: w.issue, variant: w.variant }),
+    );
+    const purchase = { at: Date.now(), queueId: '', copyId: null, paid, gap: !!v?.gap, want: !!v?.wants.length, wants };
+    item.bought = purchase;
+    const q = enqueue(item.digits, inbox, SHOP_SESSION, {
+      paid,
+      ...(s && s.title && s.issue ? { typed: { series: s.title, run: s.run, issue: s.issue, publisher: s.publisher, seriesId: s.seriesId } } : {}),
+      ...(item.issue && !item.unverified ? { issue: item.issue } : {}),
+      ...(s ? { title: subjectName(s) } : {}),
+      cover: item.cover ?? null,
+    });
+    item.bought = { ...purchase, queueId: q.id };
+    delete item.wanted;
+    saveTrip();
+  }
+
+  /** Takes a purchase back: off the queue, or out of the collection. */
+  async function unbuy(item: TripItem) {
+    const p = item.bought;
+    if (!p) return;
+    if (!dequeue(p.queueId)) {
+      if (p.copyId === null) throw new Error('It\u2019s being saved right now. Try again in a moment.');
+      const { error } = await supabase!.from('copies').delete().eq('id', p.copyId);
+      if (error) throw new Error(`Could not take it out of your collection: ${error.message}`);
+      if (lib) await refresh();
+    }
+    delete item.bought;
+    // Buying it took it off the Wanted list; put it back.
+    if (p.wants.length) want(p.wants);
+    changedAt = Date.now();
+    saveTrip();
+    if (current === item) drawCard();
+  }
+
+  // ---------------------------------------------------------------- No barcode: series, then number
+
+  interface Typed {
+    query: string;
+    series: PickSeries | null;
+    number: string;
+    /** Letters and symbols: a keyboard instead of the number pad. */
+    free: boolean;
+    /** A scanned barcode this answers for, or empty. */
+    digits: string;
+  }
+  const blank = (): Typed => ({ query: '', series: null, number: '', free: false, digits: '' });
+  let typed = blank();
+
+  const checkTyped = () => {
+    const s = typed.series;
+    const issue = typed.number.trim().replace(/^#/, '');
+    if (!s || !issue) return;
+    const subject: Subject = { seriesKey: s.key || null, seriesId: s.seriesId, title: s.title, run: s.run, publisher: s.publisher, issue, variant: '' };
+    checkSubject(subject, typed.digits);
+    // Ready for the next one from the same series.
+    typed.number = '';
+    typed.digits = '';
+    drawType();
+  };
+
+  const checkSubject = (subject: Subject, digits = '', existing?: TripItem) => {
+    const item = existing ?? remember({ id: newId(), at: Date.now(), digits, state: 'known', subject });
+    showCard(item, true);
+    // Own it already: nothing more to look up. Otherwise get the cover and the database's details.
+    // A barcode no database knew isn't tried again; the title is what identifies it now.
+    if (!item.issue && !digits && verdictOf(item)?.kind !== 'have') void identify(item);
+  };
+
+  function drawType() {
+    if (typed.series) return drawPad(typed.series);
+    const list = pickList(shopLib());
+    const input = h('input', { type: 'search', placeholder: 'Find the series', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', 'aria-label': 'Find the series' }) as HTMLInputElement;
+    input.value = typed.query;
+    const results = h('div', { class: 'shop-series' });
+    const choose = (s: PickSeries) => {
+      typed.series = s;
+      drawType();
+      pane.scrollTop = 0;
+    };
+    const row = (s: PickSeries, sub: string) =>
+      h('button', { class: 'sheet-option', type: 'button', onclick: () => choose(s) }, h('strong', {}, s.name), h('span', { class: 'muted' }, sub));
+    const fill = () => {
+      typed.query = input.value;
+      const hits = searchSeries(list, input.value);
+      const q = input.value.trim();
+      results.replaceChildren(
+        ...hits.slice(0, 80).map((s) => row(s, [s.publisher, s.owned ? `${s.owned} owned` : '', s.wanted ? `${s.wanted} wanted` : ''].filter(Boolean).join(' \u00b7 '))),
+        q ? row({ key: '', name: `Another series: \u201c${q}\u201d`, title: q, run: '', publisher: '', seriesId: null, owned: 0, wanted: 0 }, 'Not one of yours. Needs a signal to look up.') : '',
+        !hits.length && !q ? h('p', { class: 'muted' }, 'Type a series name.') : '',
+      );
+    };
+    input.addEventListener('input', fill);
+    fill();
+    pane.replaceChildren(
+      h(
+        'div',
+        { class: 'shop-page' },
+        typed.digits ? h('p', {}, 'Pick the series this barcode belongs to.') : h('p', { class: 'muted' }, 'For comics without a barcode: pick the series, then type the number.'),
+        input,
+        results,
+      ),
+    );
+  }
+
+  function drawPad(s: PickSeries) {
+    const name = s.key ? s.name : s.title;
+    const shown = h('output', { class: 'pad-number', 'aria-live': 'polite' });
+    const go = h('button', { class: 'btn btn--primary btn--big btn--block', type: 'button', onclick: checkTyped }, 'Check it') as HTMLButtonElement;
+    const show = () => {
+      shown.textContent = `#${typed.number}`;
+      go.disabled = !typed.number.trim();
+    };
+    const key = (label: string, action: () => void, name?: string) =>
+      h(
+        'button',
+        {
+          class: 'pad-key',
+          type: 'button',
+          ...(name ? { 'aria-label': name } : {}),
+          onclick: () => {
+            // Typing the next number puts the last answer away.
+            if (!card.hidden) closeCard();
+            action();
+            show();
+          },
+        },
+        label,
+      );
+    const digit = (d: string) => key(d, () => (typed.number.length < 5 ? (typed.number = (typed.number + d).replace(/^0+(?=\d)/, '')) : undefined));
+    const free = h('input', { class: 'pad-free', autocomplete: 'off', maxlength: '20', placeholder: '1/2, Annual 3', 'aria-label': 'Issue number', enterkeyhint: 'go' }) as HTMLInputElement;
+    free.value = typed.number;
+    free.addEventListener('input', () => {
+      typed.number = free.value;
+      show();
+    });
+    free.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') checkTyped();
+    });
+    pane.replaceChildren(
+      h(
+        'div',
+        { class: 'shop-page' },
+        h(
+          'div',
+          { class: 'pad-head' },
+          h('h3', {}, name),
+          h('button', { class: 'btn btn--small', type: 'button', onclick: () => ((typed = { ...typed, series: null }), closeCard(), drawType()) }, 'Change'),
+        ),
+        typed.free
+          ? free
+          : h(
+              'div',
+              {},
+              shown,
+              h(
+                'div',
+                { class: 'pad' },
+                ...['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(digit),
+                key('\u232b', () => (typed.number = typed.number.slice(0, -1)), 'Delete the last digit'),
+                digit('0'),
+                key('Abc', () => {
+                  typed.free = true;
+                  drawType();
+                  pane.querySelector<HTMLInputElement>('.pad-free')?.focus();
+                }, 'Type letters too'),
+              ),
+            ),
+        go,
+        typed.free ? h('button', { class: 'btn btn--block', type: 'button', onclick: () => ((typed.free = false), (typed.number = ''), drawType()) }, 'Back to the number pad') : '',
+      ),
+    );
+    show();
+  }
+
+  // ---------------------------------------------------------------- the shopping list
+
+  let listQuery = '';
+  function drawList() {
+    const groups = shoppingList(shopLib(), bought());
+    const total = groups.reduce((n, g) => n + g.rows.reduce((m, r) => m + r.wanted, 0), 0);
+    const input = h('input', { type: 'search', placeholder: 'Find a series', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Find a series on the list' }) as HTMLInputElement;
+    input.value = listQuery;
+    const body = h('div', {});
+    const fill = () => {
+      listQuery = input.value;
+      const parts = groups.flatMap((g) => {
+        const keep = new Set(searchSeries(g.rows, listQuery));
+        const rows = g.rows.filter((r) => keep.has(r));
+        if (!rows.length) return [];
+        return [
+          h('h3', { class: 'shop-publisher' }, g.publisher || 'Other'),
+          ...rows.map((r) =>
+            h(
+              'div',
+              { class: 'shop-row' },
+              h('strong', {}, r.name),
+              h('span', { class: 'muted small' }, plural(r.wanted, 'comic')),
+              h(
+                'div',
+                { class: 'shop-chips' },
+                ...r.entries.map((e) =>
+                  h(
+                    'button',
+                    {
+                      class: 'shop-chip',
+                      type: 'button',
+                      onclick: () => checkSubject({ seriesKey: r.key, seriesId: r.seriesId, title: r.title, run: r.run, publisher: r.publisher, issue: e.issue, variant: e.variant }),
+                    },
+                    `#${e.issue.replace(/^#/, '')}${e.variant ? ` ${e.variant}` : ''}`,
+                  ),
+                ),
+                r.ranges ? h('span', {}, r.ranges) : '',
+              ),
+            ),
+          ),
+        ];
+      });
+      body.replaceChildren(...(parts.length ? parts : [h('p', { class: 'muted' }, 'Nothing on the list matches.')]));
+    };
+    input.addEventListener('input', fill);
+    if (total) fill();
+    pane.replaceChildren(
+      h(
+        'div',
+        { class: 'shop-page' },
+        total
+          ? h('p', {}, `${plural(total, 'comic')} to look for, sorted like the bins: publisher, series, number. Tap one when you find it.`)
+          : h('p', { class: 'muted' }, lib ? 'Nothing to look for. Set a series to \u201cFull run\u201d or tap Want it on a comic, and it shows up here.' : 'Your collection hasn\u2019t loaded yet.'),
+        total ? input : '',
+        body,
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------- the trip
+
+  let leaving = false;
+  function drawTrip() {
+    const trip = currentTrip();
+    const got = trip.items.filter((i) => i.bought);
+    const looked = trip.items.filter((i) => !i.bought);
+    const t = tripTotals(got.map((i) => i.bought!));
+    const waiting = queueItems().filter((q) => q.session === SHOP_SESSION && isPending(q));
+    const failed = waiting.filter((q) => q.state === 'failed');
+    const saving = waiting.length;
+    const connected = navigator.onLine && !unreachable;
+    const facts = [
+      t.gaps ? `Filled ${plural(t.gaps, 'gap')}` : '',
+      t.wants ? `${t.wants} from your wanted list` : '',
+      t.noPrice && t.noPrice < t.count ? `${t.noPrice} without a price` : '',
+    ].filter(Boolean);
+    const row = (i: TripItem) => {
+      const v = i.bought ? null : verdictOf(i);
+      const barcode = i.digits ? parseComicBarcode(i.digits.slice(0, 12), i.digits.slice(12) || null) : null;
+      const sub = i.bought
+        ? i.bought.paid === null
+          ? 'No price'
+          : paidPrice(i.bought.paid)
+        : v
+          ? HEADLINE[v.kind]
+          : { checking: 'Looking it up\u2026', waiting: 'Waiting for a signal', choices: 'Several matches', unknown: 'Not found', known: '' }[i.state];
+      return h(
+        'li',
+        {},
+        h(
+          'button',
+          { class: `shop-item shop-item--${i.bought ? 'bought' : (v?.kind ?? 'none')}`, type: 'button', onclick: () => showCard(i) },
+          h('strong', {}, i.subject ? subjectName(i.subject) : barcode ? describeBarcode(barcode) : i.digits),
+          h('span', {}, sub),
+        ),
+      );
+    };
+    pane.replaceChildren(
+      h(
+        'div',
+        { class: 'shop-page' },
+        trip.startedAt ? h('p', { class: 'muted' }, `Trip started ${new Date(trip.startedAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}`) : '',
+        h('p', { class: 'trip-total' }, got.length ? `${plural(t.count, 'comic')}${t.noPrice < t.count ? `, ${paidPrice(t.paid)}` : ''}` : 'Nothing bought yet'),
+        facts.length ? h('p', {}, `${facts.join('. ')}.`) : '',
+        saving > failed.length
+          ? h('p', { class: 'muted' }, `Still to save: ${saving - failed.length}. ${connected ? 'That finishes in the background.' : 'Safe on this phone until there\u2019s a signal.'}`)
+          : '',
+        failed.length
+          ? h(
+              'p',
+              { class: 'error' },
+              `Not saved yet: ${failed.length}. ${failed[0].message ?? ''} `,
+              h('button', { class: 'btn btn--small', type: 'button', onclick: () => (retryAll(), draw()) }, 'Retry'),
+            )
+          : '',
+        got.length ? h('ul', { class: 'shop-items' }, ...got.map(row)) : '',
+        looked.length ? h('h3', { class: 'shop-publisher' }, 'Looked at') : '',
+        looked.length ? h('ul', { class: 'shop-items' }, ...looked.map(row)) : '',
+        trip.items.length
+          ? h(
+              'div',
+              { class: 'actions' },
+              h(
+                'button',
+                {
+                  class: `btn btn--block${leaving ? ' btn--primary' : ''}`,
+                  type: 'button',
+                  onclick: () => {
+                    endTrip();
+                    hooks.exit();
+                  },
+                },
+                'Finish trip',
+              ),
+              leaving ? h('button', { class: 'btn btn--block', type: 'button', onclick: () => hooks.exit() }, 'Leave, and carry on with this trip later') : '',
+              h('p', { class: 'muted small' }, `Finishing clears this page. What you bought ${saving ? 'still goes' : 'stays'} in your inbox.`),
+            )
+          : h('p', { class: 'muted' }, 'Comics you check and buy are listed here until you finish the trip.'),
+      ),
+    );
+  }
+
+  /** Done: straight home from an empty trip, otherwise past the summary. */
+  function done() {
+    if (!currentTrip().items.length || (tab === 'trip' && leaving)) return hooks.exit();
+    leaving = true;
+    open('trip');
+    pane.scrollTop = 0;
+  }
+
+  // ---------------------------------------------------------------- keeping up to date
+
+  let loading: Promise<void> | null = null;
+  function refresh(): Promise<void> {
+    loading ??= (async () => {
+      try {
+        const fresh = await loadLibrary();
+        if (closed) return;
+        lib = fresh;
+        unreachable = false;
+        saveCollection(hooks.userId, fresh);
+      } catch (e) {
+        unreachable = true;
+        console.warn('Could not refresh the collection; using the one saved on this phone', e);
+      } finally {
+        loading = null;
+      }
+      if (closed) return;
+      offline.hidden = navigator.onLine && !unreachable;
+      if (current && !paying) drawCard();
+      if (tab === 'list' || tab === 'trip') draw();
+      // Don't redraw a page someone is typing on.
+      else if (tab === 'type' && !typed.series && !typed.query) draw();
+    })();
+    return loading;
+  }
+
+  const onOnline = () => {
+    offline.hidden = !unreachable;
+    void refresh().then(retryWaiting);
+  };
+  const onOffline = () => (offline.hidden = false);
+  window.addEventListener('online', onOnline);
+  window.addEventListener('offline', onOffline);
+  // Signal can come back without the phone saying so.
+  const timer = window.setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    if (unreachable) void refresh();
+    void retryWaiting();
+  }, 30_000);
+  const stopTripListener = onTripChange(() => {
+    drawTabs();
+    if (tab === 'trip') draw();
+    if (current?.bought && !paying) drawCard();
+  });
+  // Once purchases are saved, load the collection again so the next verdict counts them.
+  let saved = 0;
+  const stopQueueListener = onQueueChange((q) => {
+    if (q?.session === SHOP_SESSION && tab === 'trip') draw();
+    if (!q || q.session !== SHOP_SESSION || isPending(q)) return;
+    clearTimeout(saved);
+    saved = window.setTimeout(() => void refresh(), 1500);
+  });
+
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    camera?.stop();
+    camera = null;
+    clearInterval(timer);
+    clearTimeout(saved);
+    window.removeEventListener('online', onOnline);
+    window.removeEventListener('offline', onOffline);
+    stopTripListener();
+    stopQueueListener();
+  };
+
+  root.replaceChildren(screen);
+  draw();
+  void startCamera();
+  void savedCollection(hooks.userId).then((s) => {
+    if (s && !lib && !closed) {
+      lib = s.lib;
+      if (tab !== 'scan') draw();
+    }
+    void refresh().then(retryWaiting);
+  });
+  return close;
+}

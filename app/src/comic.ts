@@ -13,6 +13,7 @@ import {
   thumbUrl,
   type LinkedIssue,
 } from './library';
+import { paidPrice } from './tally';
 import { runLookup, type Candidate, type Credit, type LookupRequest, type SavedIssue } from './lookup';
 import {
   boxIdOf,
@@ -201,6 +202,7 @@ export async function showComic(c: Comic, ctx: ComicContext) {
   if (c.characters.length) add('Characters', nameList(c.characters));
   add('Condition', c.condition);
   add('Estimated value', c.value ? money(c.value) : '');
+  add('Price paid', c.paid === null ? '' : paidPrice(c.paid));
   add('Notes', c.notes);
 
   const photoNote = h('p', { class: 'muted small', role: 'status' });
@@ -298,6 +300,7 @@ const LABELS: Array<[keyof ComicFields, string, Record<string, string>?]> = [
   ['characters', 'Characters (comma separated)'],
   ['condition', 'Condition', { placeholder: 'VF 8.0' }],
   ['value', 'Estimated value (USD)', { inputmode: 'decimal' }],
+  ['paid', 'Price paid (USD)', { inputmode: 'decimal' }],
   ['notes', 'Notes'],
 ];
 

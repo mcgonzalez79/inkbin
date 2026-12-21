@@ -64,6 +64,10 @@ export interface HomeHooks {
   top: (lib: Library) => Array<Node | string>;
   /** The settings page, at #/settings. */
   settings: (lib: Library, changed: () => Promise<void>) => Array<Node | string>;
+  /** Called with the collection every time it loads. */
+  loaded?: (lib: Library) => void;
+  /** Shown under the message when the collection can't be loaded (no signal). */
+  failed?: () => Node | null;
   /** The demo account: Load sample comics resets it rather than adding to it. */
   isDemo?: boolean;
 }
@@ -144,9 +148,13 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     try {
       [lib, accountSeen] = await Promise.all([loadLibrary(), loadInboxSeen()]);
     } catch (e) {
-      root.replaceChildren(h('p', { class: 'error', role: 'alert' }, e instanceof Error ? e.message : 'Could not load your comics.'));
+      if (stopped) return;
+      root.replaceChildren(h('p', { class: 'error', role: 'alert' }, e instanceof Error ? e.message : 'Could not load your comics.'), hooks.failed?.() ?? '');
       return;
     }
+    // Another screen (Shop mode) took over while this was loading.
+    if (stopped) return;
+    hooks.loaded?.(lib);
     await draw();
     if (pending) {
       const action = pending;
@@ -208,6 +216,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
           : s
             ? await seriesPage(s)
             : await homeView(lib);
+    if (stopped) return;
     // Keep the search box focused while typing.
     const active = document.activeElement as HTMLElement | null;
     const activeId = active?.id;

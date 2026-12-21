@@ -348,3 +348,31 @@ npm run dev
 ```
 
 `npm test` runs the app's unit tests (barcode parsing; the collection model behind the core screens: missing issues, grouping, search; and backups, restore and CSV export). `npm run icons` redraws the logo SVGs and PNG icons in `app/public/brand/`.
+
+## 12. Shop mode
+
+### Run the price paid migration
+
+In **SQL Editor**, run `supabase/migrations/20261225000000_price_paid.sql` (safe to run
+again). It adds an optional `price_paid` to each comic. Until it runs, Shop mode still
+works, and a price typed there is kept in the comic's notes instead.
+
+### Using it
+
+**Shop** on the home screen (or a long press on the app's icon on Android) answers
+"should I buy this?" without adding anything:
+
+- **Scan** a barcode: green *You want this* (on the wanted list, or a gap in a full run),
+  yellow *You already have it* (which box, condition, value) or gray *Not in your collection*.
+- **No barcode**: pick the series, then type the number.
+- **List**: everything wanted, by publisher, series and number.
+- **Trip**: what was bought and looked at, until **Finish trip**.
+
+**Bought it** puts the comic in the inbox bin, with the price paid if one is typed.
+
+### With no signal
+
+The phone keeps a copy of the collection and wanted list, refreshed every time they load.
+Signing out removes it. With no signal, comics you own or want are answered from that copy;
+a barcode is recognized when you own an issue of the same series that was matched by barcode.
+Purchases and new wants wait on the phone and are sent once there is a signal.

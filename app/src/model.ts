@@ -14,6 +14,8 @@ export interface CopyRow {
   photo_source: 'stock_cover' | 'own_photo' | null;
   condition: string | null;
   estimated_value: number | string | null;
+  /** What the owner paid (milestone 10.6). Missing until its migration runs. */
+  price_paid?: number | string | null;
   year_source: YearSource;
   year_guess: number | null;
   needs_review: boolean;
@@ -37,6 +39,7 @@ export interface IssueRow {
   cover_image_url: string | null;
   cover_path: string | null;
   variant_art_missing: boolean | null;
+  upc?: string | null;
   series: SeriesRow;
 }
 
@@ -63,6 +66,8 @@ export interface ComicFields {
   characters: string;
   condition: string;
   value: string;
+  /** What the owner paid for it. */
+  paid: string;
   notes: string;
 }
 
@@ -94,6 +99,10 @@ export interface Comic {
   characters: string[];
   condition: string;
   value: number;
+  /** What the owner paid, or null when not typed in. */
+  paid: number | null;
+  /** The barcode: the scanned one, else the database's. */
+  upc: string;
   notes: string;
   needsReview: boolean;
   foundInDatabase: boolean;
@@ -180,6 +189,8 @@ export function toComic(row: CopyRow): Comic {
     characters: list(str(m.characters) ? m.characters : row.issue?.characters),
     condition: str(row.condition),
     value: Number(row.estimated_value) || 0,
+    paid: row.price_paid === null || row.price_paid === undefined ? null : Number(row.price_paid),
+    upc: str(m.barcode) || str(row.issue?.upc),
     notes: str(row.notes),
     needsReview: row.needs_review,
     foundInDatabase: row.found_in_database,
@@ -627,6 +638,7 @@ export function formFields(c: Comic | null): ComicFields {
     characters: c?.characters.join(', ') ?? '',
     condition: c?.condition ?? '',
     value: c?.value ? String(c.value) : '',
+    paid: c && c.paid !== null ? String(c.paid) : '',
     notes: c?.notes ?? '',
   };
 }

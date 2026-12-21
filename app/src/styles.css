@@ -2201,3 +2201,374 @@ button.slot.gap {
   padding-left: 12px;
   padding-right: 12px;
 }
+
+/* Milestone 10.6: Shop mode. The Shop button beside Add comics, then its own full screen. */
+.home-buttons {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.btn--shop {
+  gap: 10px;
+  padding: 8px 20px;
+  border-width: 2px;
+  text-decoration: none;
+}
+.bag {
+  display: inline-flex;
+}
+
+.shop {
+  --want: #2f7d4a;
+  --want-ink: #fff8ea;
+  --have: #e8b92e;
+  --have-ink: #171412;
+  --new: #57504a;
+  --new-ink: #fff8ea;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--bg);
+}
+.shop-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+  border-bottom: var(--border) solid var(--line);
+}
+.shop-top h2 {
+  flex: 1;
+  font-size: 30px;
+}
+.shop-offline {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 700;
+  font-size: 14px;
+}
+.shop-main {
+  position: relative;
+  overflow: hidden;
+}
+.shop-pane {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+}
+.shop-pane--scan {
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+}
+.shop-pane--scan .scanner-guide {
+  top: 16%;
+}
+.shop-page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 16px 16px 32px;
+}
+.shop-page > p:first-child {
+  margin-top: 0;
+}
+.shop-page input[type='search'],
+.pad-free {
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 18px var(--font-body);
+}
+.shop-scan-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 12px 16px 24px;
+  background: linear-gradient(rgb(0 0 0 / 0.65), transparent);
+}
+.shop-pane--scan .btn:not(.btn--primary) {
+  background: rgb(30 36 49 / 0.85);
+  color: #fff;
+  border-color: #fff;
+}
+.shop-pane--scan .addon-entry {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.shop-pane--scan .addon-entry input {
+  background: #fff;
+  color: #1b2230;
+  border-color: #fff;
+}
+.shop-message {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+}
+
+.shop-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: var(--border) solid var(--edge);
+  background: var(--card);
+}
+.shop-tab {
+  min-height: 56px;
+  padding: 4px;
+  border: 0;
+  border-top: 4px solid transparent;
+  background: none;
+  color: var(--ink);
+  font: 700 15px var(--font-body);
+  cursor: pointer;
+}
+.shop-tab[aria-current='page'] {
+  border-top-color: var(--hot);
+  color: var(--hot);
+}
+.shop-tab:focus-visible {
+  outline-offset: -4px;
+}
+
+/* The verdict: a color, but always the words too. */
+.shop-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: 760px;
+  max-height: 82%;
+  margin: 0 auto;
+  overflow: auto;
+  border-top: 3px solid var(--edge);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 -4px 18px rgb(0 0 0 / 0.35);
+}
+.shop-verdict {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 8px 10px 16px;
+  background: var(--new);
+  color: var(--new-ink);
+}
+.shop-verdict h3 {
+  font-size: clamp(30px, 9.5vw, 46px);
+}
+.shop-card--want .shop-verdict,
+.shop-card--bought .shop-verdict {
+  background: var(--want);
+  color: var(--want-ink);
+}
+.shop-card--have .shop-verdict {
+  background: var(--have);
+  color: var(--have-ink);
+}
+.shop-x {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 24px;
+  cursor: pointer;
+}
+.shop-x:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -4px;
+}
+.shop-card-body {
+  padding: 14px 16px 16px;
+}
+.shop-about {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.shop-about .cover {
+  flex: none;
+  width: 84px;
+}
+.shop-about p {
+  margin: 0 0 4px;
+}
+.shop-about .shop-title {
+  font: 600 24px/1.1 var(--font-display);
+}
+.shop-copies {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.shop-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.shop-buttons .btn {
+  flex: 1 1 auto;
+  min-height: 52px;
+}
+.shop-card .choices {
+  margin-top: 8px;
+}
+.shop-pay {
+  margin-top: 14px;
+}
+.shop-pay label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+.shop-pay input {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  padding: 6px 12px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+  font: 600 26px var(--font-display);
+}
+
+.shop-series {
+  margin-top: 12px;
+}
+.pad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pad-head h3 {
+  font-size: 26px;
+}
+.pad-free {
+  margin: 16px 0;
+}
+.pad-number {
+  display: block;
+  margin: 8px 0;
+  font: 800 italic 56px/1 var(--font-display);
+  text-align: center;
+}
+.pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.pad-key {
+  min-height: clamp(48px, 9vh, 68px);
+  border: var(--border) solid var(--btn-edge);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 600 28px var(--font-display);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pad-key:active {
+  background: var(--box);
+}
+.shop-page .btn--block + .btn--block {
+  margin-top: 10px;
+}
+
+.shop-publisher {
+  margin: 20px 0 6px;
+  font-size: 24px;
+}
+.shop-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-top: var(--border) solid var(--line);
+}
+.shop-chips {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.shop-chip {
+  min-width: 48px;
+  min-height: 44px;
+  padding: 4px 10px;
+  border: var(--border) solid var(--btn-edge);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 600 19px var(--font-display);
+  cursor: pointer;
+}
+
+.trip-total {
+  margin: 4px 0;
+  font: 800 italic 38px/1.05 var(--font-display);
+  text-transform: uppercase;
+}
+.shop-items {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.shop-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: var(--border) solid var(--line);
+  border-left: 8px solid var(--new);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 16px var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.shop-item span {
+  flex: none;
+  max-width: 45%;
+  text-align: right;
+  font-size: 14px;
+}
+.shop-item--want,
+.shop-item--bought {
+  border-left-color: var(--want);
+}
+.shop-item--have {
+  border-left-color: var(--have);
+}

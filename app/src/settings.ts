@@ -49,7 +49,10 @@ async function loadAll(): Promise<{
 }> {
   const rows: FullCopyRow[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase!.from('copies').select(FULL_COLUMNS).order('id').range(from, from + 999);
+    const page = (columns: string) => supabase!.from('copies').select(columns).order('id').range(from, from + 999);
+    let { data, error } = await page(`price_paid, ${FULL_COLUMNS}`);
+    // Before the price_paid migration runs, back up without it.
+    if (error && /price_paid/.test(error.message)) ({ data, error } = await page(FULL_COLUMNS));
     if (error) throw new Error(`Could not read your comics: ${error.message}`);
     rows.push(...((data ?? []) as unknown as FullCopyRow[]));
     if (!data || data.length < 1000) break;
