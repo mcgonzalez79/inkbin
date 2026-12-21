@@ -1,4 +1,4 @@
-// Words for Delete all data and Reset demo. Pure, so they can be tested.
+// Words for Delete all data and the sample comics (Load, Remove, Reset demo). Pure, so they can be tested.
 
 import { plural } from './model.ts';
 
@@ -37,13 +37,13 @@ export interface ResetAnswer {
 }
 
 /** The status line while the demo resets. */
-export function resetProgress(a: ResetAnswer, waitLeft = 0): string {
-  if (!a.ok) return a.message || 'The reset failed.';
+export function resetProgress(a: ResetAnswer, waitLeft = 0, demo = false): string {
+  if (!a.ok) return a.message || 'Loading the sample comics failed.';
   const total = a.total ?? 0;
   if (a.done) {
     const skipped = a.skipped?.length ? ` Not found in the comic database, so left out: ${a.skipped.join(', ')}.` : '';
-    return `Demo reset: sample collection loaded.${skipped}`;
+    return `${demo ? 'Demo reset: the sample collection is back.' : 'Sample comics loaded.'}${skipped}`;
   }
-  const at = `Loading the sample collection: ${a.next ?? 0} of ${total}`;
+  const at = `Loading the sample comics: ${a.next ?? 0} of ${total}`;
   return waitLeft > 0 ? `${at}. Metron asked us to slow down, carrying on in ${waitLeft} s\u2026` : `${at}\u2026`;
 }

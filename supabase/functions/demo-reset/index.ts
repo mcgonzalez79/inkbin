@@ -1,11 +1,16 @@
-// demo-reset: wipes the demo account and loads the sample collection again.
+// demo-reset: loads the sample collection into an account.
 //
-// Called by the owner from Settings (signed in, account type owner), or by the nightly
-// GitHub workflow with the DEMO_RESET_KEY secret in an x-demo-reset-key header.
+// Who can call it, and what it does:
+// - The demo account, for itself (Settings > Reset demo): wipes the account, then loads the sample.
+// - Any other signed-in account, for itself (Load sample comics on an empty home screen): adds the
+//   sample next to whatever is there. Every sample row is marked sample = true, so Settings >
+//   Remove sample comics (remove_my_sample_data) can take it away without touching the owner's comics.
+// - The nightly GitHub workflow, with the DEMO_RESET_KEY secret in an x-demo-reset-key header:
+//   resets every demo account.
 //
-// The work is split into steps so no call runs long, and so the first reset, which looks
-// every sample comic up in Metron, can wait out Metron's rate limit between calls:
-//   POST { step: 'start' }            wipe every demo account, make the sample boxes
+// The work is split into steps so no call runs long, and so the first load, which looks every
+// sample comic up in Metron, can wait out Metron's rate limit between calls:
+//   POST { step: 'start' }            clear (demo) or check (others), and make the sample boxes
 //   POST { step: 'seed', from: n }    add sample comics from n on, until time runs short
 // Each answers { ok: true, next, total, done, waitSeconds?, message?, skipped }. Call
 // 'seed' with from: next until done is true, waiting waitSeconds first when it is given.
@@ -57,17 +62,6 @@ Deno.serve(async (request) => {
   if (!url || !serviceKey) return fail('The function is missing its Supabase settings.', 500);
   const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
 
-  // The owner, or the nightly job.
-  const resetKey = env('DEMO_RESET_KEY');
-  const givenKey = request.headers.get('x-demo-reset-key');
-  if (!(resetKey && givenKey && givenKey === resetKey)) {
-    const token = request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '');
-    const { data: auth } = token ? await db.auth.getUser(token) : { data: { user: null } };
-    if (!auth.user) return fail('Sign in first.', 401);
-    const { data: me } = await db.from('user_settings').select('account_type').eq('user_id', auth.user.id).maybeSingle();
-    if (me?.account_type !== 'owner') return fail('Only the owner can reset the demo account.', 403);
-  }
-
   let body: { step?: string; from?: number };
   try {
     body = await request.json();
@@ -75,20 +69,43 @@ Deno.serve(async (request) => {
     return fail('Send the step as JSON.', 400);
   }
 
-  const { data: demos, error: demoError } = await db.from('user_settings').select('user_id').eq('account_type', 'demo');
-  if (demoError) return fail(`Could not find the demo account: ${demoError.message}`);
-  const demoIds = (demos ?? []).map((d) => d.user_id as string);
-  if (!demoIds.length) return fail('There is no demo account. Mark one with account_type = \u2018demo\u2019 (docs/SETUP.md, section 2).');
+  // Whose account: every demo account for the nightly job, else the caller's own.
+  let targets: string[];
+  let isDemo: boolean;
+  const resetKey = env('DEMO_RESET_KEY');
+  const givenKey = request.headers.get('x-demo-reset-key');
+  if (resetKey && givenKey && givenKey === resetKey) {
+    const { data: demos, error } = await db.from('user_settings').select('user_id').eq('account_type', 'demo');
+    if (error) return fail(`Could not find the demo account: ${error.message}`);
+    targets = (demos ?? []).map((d) => d.user_id as string);
+    if (!targets.length) return fail('There is no demo account. Mark one with account_type = \u2018demo\u2019 (docs/SETUP.md, section 2).');
+    isDemo = true;
+  } else {
+    const token = request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '');
+    const { data: auth } = token ? await db.auth.getUser(token) : { data: { user: null } };
+    if (!auth.user) return fail('Sign in first.', 401);
+    const { data: me } = await db.from('user_settings').select('account_type').eq('user_id', auth.user.id).maybeSingle();
+    targets = [auth.user.id];
+    isDemo = me?.account_type === 'demo';
+  }
 
   const total = SAMPLE_COMICS.length;
   try {
     if (body.step === 'start') {
-      for (const id of demoIds) await wipe(db, id);
+      for (const id of targets) {
+        if (isDemo) await wipe(db, id);
+        else {
+          const { count, error } = await db.from('copies').select('id', { count: 'exact', head: true }).eq('user_id', id).eq('sample', true);
+          if (error) throw new Error(`Could not check for sample comics: ${error.message}. Has the milestone 9 migration been run?`);
+          if (count) return fail('The sample comics are already in your collection. Remove them in Settings first to load them again.');
+        }
+        await makeBoxes(db, id);
+      }
       return json({ ok: true, next: 0, total, done: false, skipped: [] });
     }
     if (body.step === 'seed') {
       const from = Math.max(0, Math.min(total, Math.floor(Number(body.from) || 0)));
-      return json(await seed(db, demoIds, from));
+      return json(await seed(db, targets, from));
     }
     return fail('Unknown step. Send { step: "start" } first, then { step: "seed", from: 0 }.', 400);
   } catch (e) {
@@ -108,12 +125,24 @@ async function wipe(db: SupabaseClient, userId: string) {
   }
   const { error } = await db.rpc('wipe_user_data', { p_user: userId, p_settings: true });
   if (error) throw new Error(`Could not clear the demo account: ${error.message}. Has the milestone 9 migration been run?`);
+}
 
-  const { data: inbox } = await db.from('boxes').select('id').eq('user_id', userId).eq('type', 'inbox_bin').maybeSingle();
-  if (!inbox) throw new Error('The demo account has no inbox bin.');
-  const rows = SAMPLE_BOXES.map((b, i) => ({ user_id: userId, name: b.name, type: b.type, location: b.location, sort_order: i + 1 }));
-  const { error: boxError } = await db.from('boxes').insert(rows);
-  if (boxError) throw new Error(`Could not make the sample boxes: ${boxError.message}`);
+/** The sample boxes, after the account's own. A box with the same name is used as it is. */
+async function makeBoxes(db: SupabaseClient, userId: string) {
+  const { data: have } = await db.from('boxes').select('name, sort_order').eq('user_id', userId);
+  const names = new Set((have ?? []).map((b) => String(b.name).toLowerCase()));
+  const last = Math.max(0, ...(have ?? []).map((b) => Number(b.sort_order) || 0));
+  const rows = SAMPLE_BOXES.filter((b) => !names.has(b.name.toLowerCase())).map((b, i) => ({
+    user_id: userId,
+    name: b.name,
+    type: b.type,
+    location: b.location,
+    sort_order: last + i + 1,
+    sample: true,
+  }));
+  if (!rows.length) return;
+  const { error } = await db.from('boxes').insert(rows);
+  if (error) throw new Error(`Could not make the sample boxes: ${error.message}`);
 }
 
 /** The issue already in the shared tables: this run of the title, main cover, first printing. */
@@ -161,14 +190,14 @@ async function boxIds(db: SupabaseClient, userId: string) {
   return (name: string | null) => (name ? byName.get(name.toLowerCase()) ?? inbox : inbox);
 }
 
-async function seed(db: SupabaseClient, demoIds: string[], from: number) {
+async function seed(db: SupabaseClient, targets: string[], from: number) {
   const started = Date.now();
   const now = new Date();
   const total = SAMPLE_COMICS.length;
   const ask = lookupWith(db);
   const deps = { fromDatabase: (s: SampleSeries, issue: string) => fromDatabase(db, s, issue), lookup: ask };
   const boxesFor = new Map<string, Awaited<ReturnType<typeof boxIds>>>();
-  for (const id of demoIds) boxesFor.set(id, await boxIds(db, id));
+  for (const id of targets) boxesFor.set(id, await boxIds(db, id));
   const skipped: string[] = [];
 
   let i = from;
@@ -185,7 +214,7 @@ async function seed(db: SupabaseClient, demoIds: string[], from: number) {
       skipped.push(sampleLabel(c));
       continue;
     }
-    for (const userId of demoIds) {
+    for (const userId of targets) {
       const box = boxesFor.get(userId)!;
       const value = c.value ?? null;
       const { error } = await db.from('copies').insert({
@@ -203,27 +232,29 @@ async function seed(db: SupabaseClient, demoIds: string[], from: number) {
         found_in_database: true,
         notes: c.notes ?? null,
         added_at: addedAt(c, i, now),
+        sample: true,
       });
       if (error) throw new Error(`Could not add ${sampleLabel(c)}: ${error.message}`);
       const { error: followError } = await db
         .from('user_series')
         .upsert(
           { user_id: userId, series_id: found.seriesId, collecting_goal: s.goal, featured: !!s.featured },
-          { onConflict: 'user_id,series_id' },
+          // A goal the owner already set stays.
+          { onConflict: 'user_id,series_id', ignoreDuplicates: true },
         );
       if (followError) throw new Error(`Could not add ${s.title} to the demo list: ${followError.message}`);
     }
   }
 
   if (i < total) return { ok: true, next: i, total, done: false, skipped };
-  await finish(db, demoIds, boxesFor, now);
+  await finish(db, targets, boxesFor, now);
   return { ok: true, next: total, total, done: true, skipped };
 }
 
 /** The comic no database knows, and the hand-picked wants. */
 async function finish(
   db: SupabaseClient,
-  demoIds: string[],
+  targets: string[],
   boxesFor: Map<string, (name: string | null) => number | null>,
   now: Date,
 ) {
@@ -244,7 +275,7 @@ async function finish(
       note: w.note ?? null,
     });
   }
-  for (const userId of demoIds) {
+  for (const userId of targets) {
     const box = boxesFor.get(userId)!;
     const manual = SAMPLE_MANUAL.map((m, j) => ({
       user_id: userId,
@@ -254,13 +285,16 @@ async function finish(
       needs_review: m.needsReview,
       found_in_database: false,
       added_at: new Date(now.getTime() - m.daysAgo * 86_400_000 + (SAMPLE_COMICS.length + j) * 60_000).toISOString(),
+      sample: true,
     }));
     if (manual.length) {
       const { error } = await db.from('copies').insert(manual);
       if (error) throw new Error(`Could not add the typed sample comic: ${error.message}`);
     }
     if (wants.length) {
-      const { error } = await db.from('wanted_comics').insert(wants.map((w) => ({ ...w, user_id: userId })));
+      const { error } = await db
+        .from('wanted_comics')
+        .upsert(wants.map((w) => ({ ...w, user_id: userId, sample: true })), { onConflict: 'user_id,series_key,issue,variant', ignoreDuplicates: true });
       if (error) throw new Error(`Could not add the sample wanted list: ${error.message}`);
     }
   }

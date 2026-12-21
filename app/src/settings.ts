@@ -1,7 +1,8 @@
 // Settings: appearance, backup (JSON), spreadsheet export (CSV), restore, and the account.
 
 import { backupFileName, buildBackup, fingerprint, parseBackup, planRestore, shownDetails, toCsv, type Backup, type BackupCopy, type BoxRow, type FullCopyRow, type WantedRow } from './backup';
-import { deleteConfirmed, deleteSummary, resetProgress, type ResetAnswer } from './danger';
+import { deleteConfirmed, deleteSummary } from './danger';
+import { loadSamples, onSampleProgress, removeSamples, sampleRunning } from './samples';
 import { h } from './dom';
 import { openSheet } from './comic';
 import type { Library } from './library';
@@ -322,11 +323,9 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
 
       h('h3', {}, 'Account'),
       h('p', {}, `Signed in as ${o.email}${o.isDemo ? ' (demo account)' : ''}.`),
-      o.isDemo ? h('p', { class: 'muted small' }, 'This is the demo account. Try anything: the owner resets it to the sample collection.') : '',
       h('button', { class: 'btn', type: 'button', onclick: () => supabase!.auth.signOut() }, 'Sign out'),
 
-      ...(o.isDemo ? [] : demoSection()),
-      ...(o.isDemo ? [] : deleteSection(o)),
+      ...sampleSection(o),
 
       h('h3', {}, 'About'),
       h(
@@ -341,6 +340,7 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
         '.',
       ),
       h('p', { class: 'muted small' }, buildLine()),
+      ...(o.isDemo ? [] : deleteSection(o)),
     ),
   ];
 }
@@ -360,88 +360,57 @@ async function downloadBackup(userId: string): Promise<number> {
   return all.rows.length;
 }
 
-// ---------------------------------------------------------------- reset the demo (owner only)
+// ---------------------------------------------------------------- sample comics
 
-/** The reset keeps running if Settings is closed; its line picks up again when Settings reopens. */
-let resetLine = '';
-let resetRunning = false;
-let resetEl: HTMLElement | null = null;
-let resetBtnEl: HTMLButtonElement | null = null;
-
-function showReset(text: string, error = false) {
-  resetLine = text;
-  if (resetEl) {
-    resetEl.textContent = text;
-    resetEl.classList.toggle('error', error);
-  }
-}
-
-async function callReset(body: Record<string, unknown>): Promise<ResetAnswer> {
-  const { data, error } = await supabase!.functions.invoke('demo-reset', { body });
-  if (error) {
-    // A refusal still carries the function's own message in the response body.
-    try {
-      const answer = (await (error as { context?: Response }).context?.json()) as ResetAnswer | undefined;
-      if (answer?.message) return { ok: false, message: answer.message };
-    } catch {
-      /* not JSON */
-    }
-    return { ok: false, message: `The reset didn\u2019t answer: ${error.message}. Is the demo-reset function deployed (docs/SETUP.md, section 10)?` };
-  }
-  return data as ResetAnswer;
-}
-
-async function runReset() {
-  resetRunning = true;
-  if (resetBtnEl) resetBtnEl.disabled = true;
-  try {
-    showReset('Clearing the demo account\u2026');
-    let answer = await callReset({ step: 'start' });
-    const skipped: string[] = [];
-    for (let calls = 0; answer.ok && !answer.done && calls < 60; calls++) {
-      skipped.push(...(answer.skipped ?? []));
-      showReset(resetProgress(answer));
-      for (let left = answer.waitSeconds ?? 0; left > 0; left--) {
-        showReset(resetProgress(answer, left));
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-      answer = await callReset({ step: 'seed', from: answer.next ?? 0 });
-    }
-    if (answer.ok && answer.done) answer = { ...answer, skipped: [...skipped, ...(answer.skipped ?? [])] };
-    else if (answer.ok) answer = { ok: false, message: 'The reset stopped before it finished. Tap Reset demo to run it again.' };
-    showReset(resetProgress(answer), !answer.ok);
-  } finally {
-    resetRunning = false;
-    if (resetBtnEl) resetBtnEl.disabled = false;
-  }
-}
-
-function demoSection(): Array<Node | string> {
+/** Demo account: Reset demo. Others: Remove sample comics, while there are any. */
+function sampleSection(o: SettingsOptions): Array<Node | string> {
+  const samples = o.lib.sampleCount ?? 0;
+  if (!o.isDemo && !samples) return [];
   const line = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
-  resetEl = line;
-  line.textContent = resetLine;
-  const btn = h('button', { class: 'btn', type: 'button' }, 'Reset demo') as HTMLButtonElement;
-  resetBtnEl = btn;
-  btn.disabled = resetRunning;
+  const label = o.isDemo ? 'Reset demo' : 'Remove sample comics';
+  const btn = h('button', { class: 'btn btn--small', type: 'button' }, label) as HTMLButtonElement;
+  btn.disabled = sampleRunning();
+  const stop = onSampleProgress((text, error) => {
+    if (!line.isConnected && !sampleRunning()) return stop();
+    line.textContent = text;
+    line.classList.toggle('error', error);
+  });
   let armed = false;
-  btn.addEventListener('click', () => {
+  btn.addEventListener('click', async () => {
     if (!armed) {
       armed = true;
-      btn.textContent = 'Tap again to reset the demo account';
+      btn.textContent = o.isDemo ? 'Tap again to reset' : `Tap again to remove ${plural(samples, 'sample comic')}`;
       return;
     }
     armed = false;
-    btn.textContent = 'Reset demo';
-    void runReset();
+    btn.textContent = label;
+    btn.disabled = true;
+    try {
+      if (o.isDemo) {
+        const answer = await loadSamples(true);
+        if (answer.ok) await o.changed();
+      } else {
+        const n = await removeSamples();
+        lastStatus = { text: `Removed ${plural(n, 'sample comic')}. Your own comics are all still here.`, error: false };
+        await o.changed();
+      }
+    } catch (e) {
+      line.textContent = e instanceof Error ? e.message : 'Something went wrong.';
+      line.classList.add('error');
+    } finally {
+      btn.disabled = false;
+    }
   });
   return [
-    h('h3', {}, 'Demo account'),
+    h('h3', {}, o.isDemo ? 'Demo account' : 'Sample comics'),
     h(
       'p',
       { class: 'muted small' },
-      'Wipes the demo account (its comics, boxes, goals, wanted list, photos and any AI key) and loads the sample collection again: about 40 comics in 6 series. Your own collection isn\u2019t touched.',
+      o.isDemo
+        ? 'Puts this demo account back to the sample collection. Everything changed here goes.'
+        : `${plural(samples, 'sample comic')} ${samples === 1 ? 'is' : 'are'} in your collection. Removing them takes away only the samples, their boxes and their wanted comics. Your own comics stay.`,
     ),
-    h('div', { class: 'stack' }, btn),
+    h('div', { class: 'row' }, btn),
     line,
   ];
 }
@@ -450,9 +419,13 @@ function demoSection(): Array<Node | string> {
 
 function deleteSection(o: SettingsOptions): Array<Node | string> {
   return [
-    h('h3', {}, 'Delete all data'),
-    h('p', { class: 'muted small' }, 'Removes every comic, box, goal and wanted comic from your account, so you can start again. You can download a backup first.'),
-    h('div', { class: 'stack' }, h('button', { class: 'btn btn--danger', type: 'button', onclick: () => deleteSheet(o) }, 'Delete all data\u2026')),
+    h(
+      'details',
+      { class: 'danger-zone' },
+      h('summary', {}, 'Delete all data'),
+      h('p', { class: 'muted small' }, 'Removes every comic, box, goal and wanted comic from your account, so you can start again. You can download a backup first.'),
+      h('button', { class: 'btn btn--small btn--danger', type: 'button', onclick: () => deleteSheet(o) }, 'Delete all data\u2026'),
+    ),
   ];
 }
 

@@ -25,9 +25,10 @@ test('only DELETE in capitals confirms', () => {
 });
 
 test('reset progress lines', () => {
-  assert.equal(resetProgress({ ok: true, next: 12, total: 42 }), 'Loading the sample collection: 12 of 42\u2026');
+  assert.equal(resetProgress({ ok: true, next: 12, total: 42 }), 'Loading the sample comics: 12 of 42\u2026');
   assert.match(resetProgress({ ok: true, next: 12, total: 42, waitSeconds: 40 }, 31), /carrying on in 31 s/);
-  assert.equal(resetProgress({ ok: true, done: true, next: 42, total: 42, skipped: [] }), 'Demo reset: sample collection loaded.');
+  assert.equal(resetProgress({ ok: true, done: true, next: 42, total: 42, skipped: [] }), 'Sample comics loaded.');
+  assert.equal(resetProgress({ ok: true, done: true, skipped: [] }, 0, true), 'Demo reset: the sample collection is back.');
   assert.match(resetProgress({ ok: true, done: true, skipped: ['Saga (2012) #8'] }), /left out: Saga \(2012\) #8\./);
   assert.equal(resetProgress({ ok: false, message: 'Only the owner can reset the demo account.' }), 'Only the owner can reset the demo account.');
 });

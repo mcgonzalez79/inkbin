@@ -7,6 +7,7 @@ import { comicTitle, editComic, showComic, thumb, type ComicContext } from './co
 import { h } from './dom';
 import { addWants, confirmAllReviews, loadInboxSeen, removeWant, loadLibrary, saveInboxSeen, setFeatured, setGoal, setGoals, signComics, type Library } from './library';
 import { goalSheet, startReview } from './review';
+import { loadSamples, onSampleProgress, removeSamples, sampleRunning } from './samples';
 import { settingsOpenedFrom } from './settings';
 import { changeRun, sortIntoRuns } from './runs';
 import { duplicatesPage, enterValues, statsPage, wantedPage, type StatsHooks } from './stats';
@@ -60,6 +61,8 @@ export interface HomeHooks {
   top: (lib: Library) => Array<Node | string>;
   /** The settings page, at #/settings. */
   settings: (lib: Library, changed: () => Promise<void>) => Array<Node | string>;
+  /** The demo account: Load sample comics resets it rather than adding to it. */
+  isDemo?: boolean;
 }
 
 interface State {
@@ -193,6 +196,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
           h('div', { class: 'longbox longbox--empty' }, h('p', { class: 'muted' }, 'Your long box is empty. Scanned comics will stand here as spines, one per series.')),
           legend(),
         ),
+        sampleOffer(),
       );
       return out;
     }
@@ -244,6 +248,70 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   // ---------------------------------------------------------------- needs a look
 
   let confirmArmed = false;
+  /** On an empty home screen: try Inkbin with the sample comics first. */
+  function sampleOffer(): Node {
+    const status = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
+    const btn = h('button', { class: 'btn', type: 'button' }, hooks.isDemo ? 'Load the sample collection' : 'Load sample comics') as HTMLButtonElement;
+    btn.disabled = sampleRunning();
+    const stop = onSampleProgress((text, error) => {
+      if (!status.isConnected && !sampleRunning()) return stop();
+      status.textContent = text;
+      status.classList.toggle('error', error);
+    });
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const answer = await loadSamples(!!hooks.isDemo);
+      if (answer.ok) await reload();
+      else btn.disabled = false;
+    });
+    return h(
+      'section',
+      { class: 'section sample-offer' },
+      h('h2', {}, 'Just looking?'),
+      h(
+        'p',
+        { class: 'muted' },
+        hooks.isDemo
+          ? 'Put the demo account back to its sample collection: about 40 comics in 6 series.'
+          : 'Load about 40 sample comics in 6 series to see how Inkbin works. They\u2019re marked as samples, and you can remove them any time without touching your own comics.',
+      ),
+      h('div', { class: 'stack' }, btn),
+      status,
+    );
+  }
+
+  /** Once your own comics arrive, offer to take the sample comics away. */
+  const sampleKey = `inkbin.keepSamples.${hooks.userId}`;
+  function sampleLine(lib: Library, line: (text: string, ...buttons: Node[]) => Node, button: (label: string, onclick: (e: Event) => void, primary?: boolean) => Node, fail: (e: unknown) => void): Node | null {
+    const samples = lib.sampleCount ?? 0;
+    if (hooks.isDemo || !samples || lib.comics.length <= samples) return null;
+    try {
+      if (localStorage.getItem(sampleKey)) return null;
+    } catch {
+      /* private browsing */
+    }
+    return line(
+      `You\u2019ve added your own comics. ${plural(samples, 'sample comic')} ${samples === 1 ? 'is' : 'are'} still here.`,
+      button('Remove sample comics', async (e) => {
+        (e.currentTarget as HTMLButtonElement).disabled = true;
+        try {
+          await removeSamples();
+          await reload();
+        } catch (err) {
+          fail(err);
+        }
+      }),
+      button('Keep them', () => {
+        try {
+          localStorage.setItem(sampleKey, '1');
+        } catch {
+          /* ignore */
+        }
+        void draw();
+      }),
+    );
+  }
+
   function tray(lib: Library): Node | string {
     const n = lookCounts(lib);
     // Comics waiting in the inbox bin, once there are boxes to put them in.
@@ -252,7 +320,6 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     const inInbox = inbox && lib.boxes.length > 1 ? lib.comics.filter((c) => c.box === inbox.name) : [];
     const seen = inboxSeen();
     const toPutAway = inInbox.filter((c) => c.id > seen).length;
-    if (!n.review && !n.noGoal && !n.years && !toPutAway) return '';
     const error = h('p', { class: 'error', role: 'alert' });
     error.hidden = true;
     const fail = (e: unknown) => {
@@ -265,6 +332,9 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       h('button', { class: `btn btn--small${primary ? ' btn--primary' : ''}`, type: 'button', onclick }, label);
 
     const lines: Node[] = [];
+    const samples = sampleLine(lib, line, button, fail);
+    if (samples) lines.push(samples);
+    if (!n.review && !n.noGoal && !n.years && !toPutAway && !samples) return '';
     if (n.review) {
       const confirm = button(confirmArmed ? `Tap again to confirm all ${n.review}` : 'Confirm all as they are', async (e) => {
         if (!confirmArmed) {
