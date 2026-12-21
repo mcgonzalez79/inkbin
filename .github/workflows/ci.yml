@@ -27,7 +27,7 @@ jobs:
         with:
           deno-version: v2.x
       # Run from supabase/functions so Deno uses its own deno.json, not the app's package.json.
-      - run: deno check lookup/index.ts
+      - run: deno check lookup/index.ts demo-reset/index.ts
         working-directory: supabase/functions
-      - run: deno test lookup/
+      - run: deno test lookup/ demo-reset/
         working-directory: supabase/functions

@@ -1,7 +1,9 @@
 // Settings: appearance, backup (JSON), spreadsheet export (CSV), restore, and the account.
 
 import { backupFileName, buildBackup, fingerprint, parseBackup, planRestore, shownDetails, toCsv, type Backup, type BackupCopy, type BoxRow, type FullCopyRow, type WantedRow } from './backup';
+import { deleteConfirmed, deleteSummary, resetProgress, type ResetAnswer } from './danger';
 import { h } from './dom';
+import { openSheet } from './comic';
 import type { Library } from './library';
 import { toComic, yearVerified, plural } from './model';
 import { supabase } from './supabase';
@@ -238,15 +240,8 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
     'click',
     busy(backupBtn, async () => {
       say('Making the backup\u2026');
-      const all = await loadAll();
-      const backup = buildBackup(all.rows, all.boxes, all.seriesGoals, all.manualGoals, new Date(), all.wanted);
-      download(backupFileName('backup', 'json'), 'application/json', JSON.stringify(backup, null, 1));
-      try {
-        localStorage.setItem(`inkbin.lastBackup.${o.userId}`, new Date().toISOString());
-      } catch {
-        /* ignore */
-      }
-      say(`Backup downloaded: ${plural(all.rows.length, 'comic')}. Keep it somewhere other than this phone.`);
+      const n = await downloadBackup(o.userId);
+      say(`Backup downloaded: ${plural(n, 'comic')}. Keep it somewhere other than this phone.`);
     }),
   );
 
@@ -327,7 +322,11 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
 
       h('h3', {}, 'Account'),
       h('p', {}, `Signed in as ${o.email}${o.isDemo ? ' (demo account)' : ''}.`),
+      o.isDemo ? h('p', { class: 'muted small' }, 'This is the demo account. Try anything: the owner resets it to the sample collection.') : '',
       h('button', { class: 'btn', type: 'button', onclick: () => supabase!.auth.signOut() }, 'Sign out'),
+
+      ...(o.isDemo ? [] : demoSection()),
+      ...(o.isDemo ? [] : deleteSection(o)),
 
       h('h3', {}, 'About'),
       h(
@@ -344,6 +343,197 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
       h('p', { class: 'muted small' }, buildLine()),
     ),
   ];
+}
+
+// ---------------------------------------------------------------- backup, shared by Delete all data
+
+/** Downloads a JSON backup of everything; returns how many comics it holds. */
+async function downloadBackup(userId: string): Promise<number> {
+  const all = await loadAll();
+  const backup = buildBackup(all.rows, all.boxes, all.seriesGoals, all.manualGoals, new Date(), all.wanted);
+  download(backupFileName('backup', 'json'), 'application/json', JSON.stringify(backup, null, 1));
+  try {
+    localStorage.setItem(`inkbin.lastBackup.${userId}`, new Date().toISOString());
+  } catch {
+    /* ignore */
+  }
+  return all.rows.length;
+}
+
+// ---------------------------------------------------------------- reset the demo (owner only)
+
+/** The reset keeps running if Settings is closed; its line picks up again when Settings reopens. */
+let resetLine = '';
+let resetRunning = false;
+let resetEl: HTMLElement | null = null;
+let resetBtnEl: HTMLButtonElement | null = null;
+
+function showReset(text: string, error = false) {
+  resetLine = text;
+  if (resetEl) {
+    resetEl.textContent = text;
+    resetEl.classList.toggle('error', error);
+  }
+}
+
+async function callReset(body: Record<string, unknown>): Promise<ResetAnswer> {
+  const { data, error } = await supabase!.functions.invoke('demo-reset', { body });
+  if (error) {
+    // A refusal still carries the function's own message in the response body.
+    try {
+      const answer = (await (error as { context?: Response }).context?.json()) as ResetAnswer | undefined;
+      if (answer?.message) return { ok: false, message: answer.message };
+    } catch {
+      /* not JSON */
+    }
+    return { ok: false, message: `The reset didn\u2019t answer: ${error.message}. Is the demo-reset function deployed (docs/SETUP.md, section 10)?` };
+  }
+  return data as ResetAnswer;
+}
+
+async function runReset() {
+  resetRunning = true;
+  if (resetBtnEl) resetBtnEl.disabled = true;
+  try {
+    showReset('Clearing the demo account\u2026');
+    let answer = await callReset({ step: 'start' });
+    const skipped: string[] = [];
+    for (let calls = 0; answer.ok && !answer.done && calls < 60; calls++) {
+      skipped.push(...(answer.skipped ?? []));
+      showReset(resetProgress(answer));
+      for (let left = answer.waitSeconds ?? 0; left > 0; left--) {
+        showReset(resetProgress(answer, left));
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      answer = await callReset({ step: 'seed', from: answer.next ?? 0 });
+    }
+    if (answer.ok && answer.done) answer = { ...answer, skipped: [...skipped, ...(answer.skipped ?? [])] };
+    else if (answer.ok) answer = { ok: false, message: 'The reset stopped before it finished. Tap Reset demo to run it again.' };
+    showReset(resetProgress(answer), !answer.ok);
+  } finally {
+    resetRunning = false;
+    if (resetBtnEl) resetBtnEl.disabled = false;
+  }
+}
+
+function demoSection(): Array<Node | string> {
+  const line = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
+  resetEl = line;
+  line.textContent = resetLine;
+  const btn = h('button', { class: 'btn', type: 'button' }, 'Reset demo') as HTMLButtonElement;
+  resetBtnEl = btn;
+  btn.disabled = resetRunning;
+  let armed = false;
+  btn.addEventListener('click', () => {
+    if (!armed) {
+      armed = true;
+      btn.textContent = 'Tap again to reset the demo account';
+      return;
+    }
+    armed = false;
+    btn.textContent = 'Reset demo';
+    void runReset();
+  });
+  return [
+    h('h3', {}, 'Demo account'),
+    h(
+      'p',
+      { class: 'muted small' },
+      'Wipes the demo account (its comics, boxes, goals, wanted list, photos and any AI key) and loads the sample collection again: about 40 comics in 6 series. Your own collection isn\u2019t touched.',
+    ),
+    h('div', { class: 'stack' }, btn),
+    line,
+  ];
+}
+
+// ---------------------------------------------------------------- delete all data (not on the demo account)
+
+function deleteSection(o: SettingsOptions): Array<Node | string> {
+  return [
+    h('h3', {}, 'Delete all data'),
+    h('p', { class: 'muted small' }, 'Removes every comic, box, goal and wanted comic from your account, so you can start again. You can download a backup first.'),
+    h('div', { class: 'stack' }, h('button', { class: 'btn btn--danger', type: 'button', onclick: () => deleteSheet(o) }, 'Delete all data\u2026')),
+  ];
+}
+
+async function deleteEverything(userId: string) {
+  const { error } = await supabase!.rpc('delete_my_data');
+  if (error) {
+    throw new Error(
+      /delete_my_data/.test(error.message)
+        ? 'Delete all data needs the milestone 9 migration (docs/SETUP.md, section 10).'
+        : `Nothing was deleted: ${error.message}`,
+    );
+  }
+  // Own cover photos, now that no comic points at them. Best effort.
+  for (let round = 0; round < 50; round++) {
+    const { data } = await supabase!.storage.from('photos').list(userId, { limit: 100 });
+    const paths = (data ?? []).filter((f) => f.name).map((f) => `${userId}/${f.name}`);
+    if (!paths.length) break;
+    const { error: gone } = await supabase!.storage.from('photos').remove(paths);
+    if (gone) break;
+  }
+}
+
+function deleteSheet(o: SettingsOptions) {
+  const { dialog, close } = openSheet('Delete all data');
+  const lib = o.lib;
+  const lines = deleteSummary({
+    comics: lib.comics.length,
+    boxes: lib.boxes.filter((b) => b.type !== 'inbox_bin').length,
+    series: lib.series.length,
+    wants: lib.wants.length,
+    photos: lib.comics.filter((c) => c.ownPhoto).length,
+  });
+  const error = h('p', { class: 'status error', role: 'alert' });
+  const typed = h('input', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-label': 'Type DELETE to confirm' }) as HTMLInputElement;
+  const del = h('button', { class: 'btn btn--danger', type: 'submit', disabled: true }, 'Delete everything') as HTMLButtonElement;
+  typed.addEventListener('input', () => (del.disabled = !deleteConfirmed(typed.value)));
+
+  const backup = h('button', { class: 'btn', type: 'button' }, 'Download a backup first') as HTMLButtonElement;
+  backup.addEventListener('click', async () => {
+    backup.disabled = true;
+    try {
+      const n = await downloadBackup(o.userId);
+      backup.textContent = `Backup downloaded (${plural(n, 'comic')})`;
+    } catch (e) {
+      error.textContent = e instanceof Error ? e.message : 'The backup failed.';
+      backup.disabled = false;
+    }
+  });
+
+  const form = h(
+    'form',
+    {
+      class: 'edit-form',
+      onsubmit: async (e: Event) => {
+        e.preventDefault();
+        if (!deleteConfirmed(typed.value)) return;
+        del.disabled = true;
+        error.textContent = '';
+        try {
+          await deleteEverything(o.userId);
+          lastStatus = { text: 'All your data was deleted. Your account is ready for new comics.', error: false };
+          close();
+          await o.changed();
+        } catch (err) {
+          error.textContent = err instanceof Error ? err.message : 'The delete failed.';
+          del.disabled = false;
+        }
+      },
+    },
+    h('h2', {}, 'Delete all data'),
+    lines.length
+      ? h('div', {}, h('p', {}, 'This deletes from your Inkbin account:'), h('ul', { class: 'delete-list' }, ...lines.map((l) => h('li', {}, l))))
+      : h('p', {}, 'Your account has no comics, boxes or goals to delete.'),
+    h('p', { class: 'muted small' }, 'Your sign-in, your settings and the shared comic details stay. This can\u2019t be undone.'),
+    h('div', { class: 'stack' }, backup),
+    h('label', { class: 'field' }, h('span', {}, 'Type DELETE to confirm'), typed),
+    error,
+    h('div', { class: 'row' }, del, h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel')),
+  );
+  dialog.append(form);
+  dialog.showModal();
 }
 
 /** "Version 0.1.0 · build abc1234 · Dec 19, 2026", for the About section. */

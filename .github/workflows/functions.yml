@@ -38,3 +38,5 @@ jobs:
       # --yes: the CLI asks for confirmation, and CI has no terminal to answer it.
       - run: supabase functions deploy lookup --remote="$PROJECT_REF" --no-verify-jwt --yes
         if: steps.check.outputs.skip != 'true'
+      - run: supabase functions deploy demo-reset --remote="$PROJECT_REF" --no-verify-jwt --yes
+        if: steps.check.outputs.skip != 'true'

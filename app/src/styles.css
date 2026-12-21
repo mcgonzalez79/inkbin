@@ -1972,3 +1972,13 @@ button.slot.gap {
   font-size: 12px;
   text-align: center;
 }
+
+/* Delete all data: what goes. */
+.delete-list {
+  margin: 6px 0 0;
+  padding-left: 22px;
+  font-weight: 700;
+}
+.delete-list li + li {
+  margin-top: 2px;
+}

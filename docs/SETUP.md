@@ -258,6 +258,52 @@ Barcode lookups now pause the whole queue when Metron or Comic Vine says "slow
 down", back off together after network errors, and show a countdown and a
 **Retry** button on the home screen.
 
+## 10. Demo account and Delete all data
+
+### Run the milestone 9 migration
+
+In **SQL Editor**, run `supabase/migrations/20261224000000_delete_and_demo_reset.sql`.
+It adds two database functions: `delete_my_data` (Settings > Delete all data) and
+`wipe_user_data` (used only by the demo reset, with the service role).
+
+### The demo-reset edge function
+
+It deploys with the lookup function when this merges to main (section 6), and uses the
+same Metron and Comic Vine secrets.
+
+### Reset the demo
+
+Sign in as the owner and open **Settings > Demo account > Reset demo** (tap twice).
+It wipes the demo account (comics, boxes, goals, wanted list, own photos, any AI key)
+and loads the sample collection: about 40 comics in 6 series, 3 boxes, a few comics to
+review and years to check, gaps, a duplicate and a short wanted list.
+
+The first reset looks each sample comic up in Metron, which allows about 18 lookups a
+minute, so it takes a few minutes and shows a countdown while it waits. The issues are
+then in the shared tables, and later resets take a few seconds.
+
+### Reset it every night (optional)
+
+1. Make up a long random value, for example with `openssl rand -hex 24`.
+2. Supabase, **Edge Functions → Secrets**: add `DEMO_RESET_KEY` with that value.
+3. GitHub, **Settings → Secrets and variables → Actions → Secrets**: add
+   `DEMO_RESET_KEY` with the same value.
+
+The **Reset the demo account** workflow then runs at 08:00 UTC every night (and from the
+Actions tab by hand). Without the secret it does nothing.
+
+### What the demo account can't do
+
+Settings hides **Delete all data** on the demo account, and the database refuses it too.
+The banner reads "Demo account. Changes are reset." The daily lookup cap
+(`DEMO_DAILY_LOOKUPS`) still applies.
+
+### Delete all data (owner)
+
+**Settings > Delete all data** shows what will go (comics, boxes, goals, wanted list,
+photos), offers a backup first, and only deletes after you type DELETE. Shared comic
+data and your account and settings stay.
+
 ## Local development
 
 ```sh
