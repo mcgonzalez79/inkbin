@@ -59,11 +59,42 @@ Variables** and add:
    (**Settings → General → Danger Zone → Change visibility**).
 2. **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 3. Every push to `main` now builds and deploys to
-   `https://<your-github-name>.github.io/inkbin/`.
+   `https://<your-github-name>.github.io/inkbin/` (or your own domain, below).
 4. In Supabase, **Authentication → URL Configuration**, set the **Site URL** to that address.
 
 On your phone, open the address and use **Share → Add to Home Screen** (iPhone)
 or **Install app** (Android) to install Inkbin.
+
+### Your own domain (app.inkbin.io)
+
+The deploy asks GitHub where the site is served and builds for that address, so
+moving to a custom domain needs no code change. Inkbin's own copy runs at
+`https://app.inkbin.io`; use your own subdomain in its place.
+
+1. **Before you switch, empty the scan queue on every phone.** The queue, the
+   theme and "Leave them there" live in the browser, per address, so the new
+   address starts with none of them. Your comics, boxes and settings in Supabase
+   are not affected.
+2. **Verify the domain with GitHub** (stops anyone else's Pages site from claiming
+   it): your GitHub **profile picture → Settings → Pages → Add a domain**, enter
+   `inkbin.io`, and add the **TXT** record it shows at your domain registrar. Come
+   back and press **Verify** (DNS can take a few minutes to an hour).
+3. **Point the subdomain at GitHub**: at the registrar, add a **CNAME** record,
+   host `app`, value `<your-github-name>.github.io` (no `/inkbin`). Leave the
+   bare `inkbin.io` alone; it is for the website later.
+4. In the repo, **Settings → Pages → Custom domain**: enter `app.inkbin.io` and
+   **Save**. Wait for the DNS check to pass, then tick **Enforce HTTPS** (the
+   certificate can take up to an hour to appear).
+5. **Actions → Deploy to GitHub Pages → Run workflow**. This build is the one
+   served from `/` instead of `/inkbin/`. Between steps 4 and 5 the app may not
+   load for a minute or two.
+6. In Supabase, **Authentication → URL Configuration**: set the **Site URL** to
+   `https://app.inkbin.io` and add it under **Redirect URLs**.
+7. On each phone, open `https://app.inkbin.io`, sign in again, and add it to the
+   home screen. Then delete the old home-screen icon. The old
+   `github.io/inkbin/` address forwards to the new one.
+
+To go back, clear **Custom domain** in Settings → Pages and run the deploy again.
 
 ## 5. Comic lookup keys (Metron and Comic Vine)
 
