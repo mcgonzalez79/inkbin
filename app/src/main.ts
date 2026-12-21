@@ -13,8 +13,9 @@ import { onQueueChange, pendingCount, queueItems, queuePause, retryAll, startQue
 import { scanScreen } from './scan';
 import { collectionScreen, type HomeAction } from './home';
 import { money, plural } from './model';
-import { applyTheme, settingsPage, type Theme } from './settings';
-import { bagIcon, shopScreen } from './shop';
+import { applyTheme, settingsOpenedFrom, settingsPage, type Theme } from './settings';
+import type { Library } from './library';
+import { bagIcon, isShop, SHOP, shopScreen } from './shop';
 import { saveCollection, savedCollection, savedUser, startTrip, stopTrip } from './trip';
 import { configProblem, supabase, supabaseUrl } from './supabase';
 
@@ -177,12 +178,53 @@ let current: ReturnType<typeof collectionScreen> | null = null;
 /** The account whose screens are showing. */
 let shownUser: string | null = null;
 
+/** The signed-in account is the demo one. */
+let demo = false;
+
+/** The top of every page: logo, value, count, and the Stats, Boxes and Settings buttons. */
+function appHeader(lib: Library | null): Array<Node | string> {
+  const total = (lib?.comics ?? []).reduce((s, c) => s + c.value, 0);
+  return [
+    demo ? h('div', { class: 'demo-banner' }, 'Demo account. Changes are reset.') : '',
+    h(
+      'header',
+      { class: 'header' },
+      // Two rows, each sharing out its own width: the logo and the sticker, then the count and the buttons.
+      h(
+        'div',
+        { class: 'header-top' },
+        h('a', { href: '#/', class: 'home-link', 'aria-label': 'Inkbin home' }, lockup('small')),
+        lib ? h('a', { class: 'sticker', href: '#/stats', 'aria-label': `${money(total)} estimated value. Open stats` }, money(total), h('small', {}, 'estimated value')) : '',
+      ),
+      h(
+        'div',
+        { class: 'header-bottom' },
+        h(
+          'p',
+          { class: 'count' },
+          !lib
+            ? ''
+            : lib.comics.length
+              ? `${plural(lib.comics.length, 'comic')} in ${lib.series.length} series`
+              : 'Your box is empty. Add your first comics.',
+        ),
+        h(
+          'div',
+          { class: 'header-links' },
+          h('a', { class: 'btn btn--small', href: '#/stats', ...current_('stats') }, 'Stats'),
+          h('a', { class: 'btn btn--small', href: '#/boxes', ...current_('boxes') }, 'Boxes'),
+          settingsButton(),
+        ),
+      ),
+    ),
+  ];
+}
+
 // ---------------------------------------------------------------- Shop mode (#/shop)
 
-const SHOP = '#/shop';
 let closeShop: (() => void) | null = null;
 
-/** Opens Shop mode. It has its own address, so the phone's back gesture leaves it. */
+/** Opens Shop mode. Its pages have their own addresses, so the phone's back gesture works in it. */
 function openShop(userId: string) {
   current?.stop();
   current = null;
@@ -193,6 +235,7 @@ function openShop(userId: string) {
   startTrip(userId);
   closeShop = shopScreen(root, {
     userId,
+    header: appHeader,
     exit: () => {
       history.replaceState(null, '', `${location.pathname}${location.search}#/`);
       leaveShop();
@@ -207,9 +250,12 @@ function leaveShop() {
 }
 
 window.addEventListener('hashchange', () => {
-  if (closeShop && location.hash !== SHOP) leaveShop();
+  if (closeShop && !isShop(location.hash)) {
+    if (location.hash === '#/settings') settingsOpenedFrom(SHOP);
+    leaveShop();
+  }
   // Only from the collection's own pages: a scan in progress keeps the screen.
-  else if (!closeShop && location.hash === SHOP && current && shownUser) openShop(shownUser);
+  else if (!closeShop && isShop(location.hash) && current && shownUser) openShop(shownUser);
 });
 
 /**
@@ -265,7 +311,7 @@ let slowLoad = 0;
 async function home(session: Session, next?: HomeAction) {
   startQueue(session.user.id);
   startTrip(session.user.id);
-  if (location.hash === SHOP) return openShop(session.user.id);
+  if (isShop(location.hash)) return openShop(session.user.id);
   shownUser = session.user.id;
   current?.stop();
   // Shop Wi-Fi often connects and then hangs. The collection still shows if it does arrive.
@@ -285,6 +331,7 @@ async function home(session: Session, next?: HomeAction) {
   // Shop mode was opened, or someone signed out, while this was loading.
   if (closeShop || shownUser !== session.user.id) return;
 
+  demo = settings?.account_type === 'demo';
   let theme = (settings?.theme ?? 'device') as Theme;
   applyTheme(theme);
 
@@ -371,38 +418,8 @@ async function home(session: Session, next?: HomeAction) {
         },
       }),
     top: (lib) => {
-      const total = lib.comics.reduce((s, c) => s + c.value, 0);
       return [
-        settings?.account_type === 'demo' ? h('div', { class: 'demo-banner' }, 'Demo account. Changes are reset.') : '',
-        h(
-          'header',
-          { class: 'header' },
-          // Two rows, each sharing out its own width: the logo and the sticker, then the count and the buttons.
-          h(
-            'div',
-            { class: 'header-top' },
-            h('a', { href: '#/', class: 'home-link', 'aria-label': 'Inkbin home' }, lockup('small')),
-            h('a', { class: 'sticker', href: '#/stats', 'aria-label': `${money(total)} estimated value. Open stats` }, money(total), h('small', {}, 'estimated value')),
-          ),
-          h(
-            'div',
-            { class: 'header-bottom' },
-            h(
-              'p',
-              { class: 'count' },
-              lib.comics.length
-                ? `${plural(lib.comics.length, 'comic')} in ${lib.series.length} series`
-                : 'Your box is empty. Add your first comics.',
-            ),
-            h(
-              'div',
-              { class: 'header-links' },
-              h('a', { class: 'btn btn--small', href: '#/stats', ...current_('stats') }, 'Stats'),
-              h('a', { class: 'btn btn--small', href: '#/boxes', ...current_('boxes') }, 'Boxes'),
-              settingsButton(),
-            ),
-          ),
-        ),
+        ...appHeader(lib),
         // Settings is about the account, and stats are a report: no Add comics there.
         ['#/settings', '#/stats', '#/wanted', '#/duplicates'].includes(location.hash)
           ? ''
@@ -449,7 +466,7 @@ async function begin() {
   if (answer !== 'slow' && answer.data.session) return home(answer.data.session);
   // Not signed out, just out of reach: an expired sign-in can't be renewed without a signal.
   const outOfReach = answer === 'slow' || (answer.error && isAuthRetryableFetchError(answer.error)) || !navigator.onLine;
-  if (saved && outOfReach) return location.hash === SHOP ? openShop(saved) : offlineScreen(saved);
+  if (saved && outOfReach) return isShop(location.hash) ? openShop(saved) : offlineScreen(saved);
   signIn();
 }
 
@@ -470,6 +487,7 @@ async function start() {
       closeShop?.();
       closeShop = null;
       stopTrip();
+      demo = false;
       current?.stop();
       current = null;
       shownUser = null;

@@ -1,5 +1,6 @@
 // Shop mode: standing at a back-issue bin, "should I buy this?". It opens on a page that offers each
-// way to check a comic: scan its barcode, or pick its series and type the number. The camera only
+// way to check a comic (scan its barcode, or pick its series and type the number), the shopping list
+// and this trip. The camera only
 // turns on when asked for. A new way (a photo of the cover) gets its own button there, and hands
 // what it found to showCard like the others. Either way one big card says want it, have it already, or not in the collection.
 // Everything you own or want is answered from the phone, with no signal (see trip.ts, verdict.ts).
@@ -48,8 +49,13 @@ import {
   type Verdict,
 } from './verdict';
 
-/** 'type' is the start page (and the number pad); 'scan' is the camera. Both belong to the Check tab. */
-type Tab = 'scan' | 'type' | 'list' | 'trip';
+/** 'start' is the page Shop opens on. 'scan' is the only one that uses the camera. */
+type Tab = 'start' | 'scan' | 'type' | 'list' | 'trip';
+
+export const SHOP = '#/shop';
+/** The addresses of Shop mode's pages: #/shop, #/shop/list and so on. */
+export const isShop = (hash: string) => hash === SHOP || hash.startsWith(`${SHOP}/`);
+const tabOf = (hash: string): Tab => (['scan', 'type', 'list', 'trip'] as const).find((t) => hash === `${SHOP}/${t}`) ?? 'start';
 
 /** A lookup that takes longer than this counts as no signal: shop Wi-Fi often connects and then hangs. */
 const PATIENCE = 12_000;
@@ -64,12 +70,13 @@ export function bagIcon(): Element {
   return span;
 }
 
-/** A barcode, for the button that turns the camera on. */
-function barcodeIcon(): Element {
+const icon = (paths: string): Element => {
   const span = h('span', { class: 'bag', 'aria-hidden': 'true' });
-  span.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M2 5h2v14H2zM6 5h1v14H6zM9 5h3v14H9zM14 5h1v14h-1zM17 5h2v14h-2zM21 5h1v14h-1z"/></svg>';
+  span.innerHTML = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
   return span;
-}
+};
+const barcodeIcon = () => icon('<path d="M3 5v14M7 5v14M11 5v14M12.5 5v14M17 5v14M21 5v14"/>');
+const keyboardIcon = () => icon('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M12 10h.01M17 10h.01M8 14h8"/>');
 
 const isWant = (w: Want, r: WantRow) => w.seriesKey === r.series_key && w.issue === r.issue && w.variant === r.variant;
 
@@ -94,6 +101,8 @@ const HEADLINE: Record<Verdict['kind'], string> = {
 
 export interface ShopHooks {
   userId: string;
+  /** The header every page of the app has. */
+  header: (lib: Library | null) => Array<Node | string>;
   /** Leaves Shop mode for home. */
   exit: () => void;
 }
@@ -103,7 +112,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   warmUpDecoder();
   const sound = beeper();
   let closed = false;
-  let tab: Tab = 'type';
+  let tab: Tab = tabOf(location.hash);
   let lib: Library | null = null;
   /** The last try to reach the account failed, whatever the phone says about its connection. */
   let unreachable = false;
@@ -131,64 +140,145 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   const offline = h('span', { class: 'shop-offline', role: 'status' }, 'No signal');
   offline.hidden = true;
-  const top = h(
-    'header',
-    { class: 'shop-top' },
-    h('h2', {}, 'Shop'),
-    offline,
-    h('button', { class: 'btn btn--small', type: 'button', onclick: () => done() }, 'Done'),
-  );
+  /** The slim bar over the camera and the number pad, which need the room. Other pages have the app's header. */
+  const top = h('header', { class: 'shop-top' });
   const pane = h('div', { class: 'shop-pane' });
   const card = h('section', { class: 'shop-card', 'aria-live': 'polite' });
   card.hidden = true;
-  const tabs = h('nav', { class: 'shop-tabs', 'aria-label': 'Shop mode' });
-  const screen = h('div', { class: 'shop' }, top, h('div', { class: 'shop-main' }, pane, card), tabs);
+  const screen = h('div', { class: 'shop' }, top, h('div', { class: 'shop-main' }, pane, card));
   // iPhones only allow sound after a tap.
   screen.addEventListener('pointerdown', () => sound.unlock());
 
-  const drawTabs = () => {
-    const n = currentTrip().items.filter((i) => i.bought).length;
-    const names: Array<[Tab, string]> = [
-      ['type', 'Check'],
-      ['list', 'List'],
-      ['trip', n ? `Trip (${n})` : 'Trip'],
-    ];
-    tabs.replaceChildren(
-      ...names.map(([t, label]) =>
-        h('button', { type: 'button', class: 'shop-tab', onclick: () => pickTab(t), ...(t === tab || (t === 'type' && tab === 'scan') ? { 'aria-current': 'page' } : {}) }, label),
-      ),
-    );
-  };
-
-  const open = (t: Tab) => {
+  const go = (t: Tab) => {
     if (t !== tab) closeCard();
     tab = t;
     if (t === 'scan') cameraError = '';
     else stopCamera();
     draw();
+    pane.scrollTop = 0;
     if (t === 'scan') void startCamera();
   };
 
-  /** Tapping Check while already checking goes back to its start page. */
-  const pickTab = (t: Tab) => {
-    if (t === 'type' && (tab === 'type' || tab === 'scan')) {
-      closeCard();
-      typed = blank();
-    }
-    open(t);
-    if (t === 'type') pane.scrollTop = 0;
+  /** Goes to a page, with an address of its own so the back gesture returns from it. */
+  const open = (t: Tab) => {
+    // The camera and the number pad take each other's place, so going back never turns the camera on.
+    if (tab === 'scan' || tab === 'type') history.replaceState(history.state, '', `${SHOP}/${t}`);
+    else if (t !== tab) history.pushState({ fromShop: true }, '', `${SHOP}/${t}`);
+    go(t);
+  };
+
+  /** Back to the start page. */
+  const toStart = () => {
+    const back = (history.state as { fromShop?: boolean } | null)?.fromShop;
+    if (!back) history.replaceState(null, '', SHOP);
+    go('start');
+    if (back) history.back();
+  };
+
+  const onHash = () => {
+    const t = tabOf(location.hash);
+    if (t !== tab) go(t);
+  };
+
+  /** A page with the app's header, a way back and a title, like Boxes or the wanted list. */
+  const page = (title: string, ...body: Array<Node | string>) => {
+    const back = tab === 'start'
+      ? h('a', { class: 'btn back', href: '#/' }, '\u2190 All series')
+      : h('button', { class: 'btn back', type: 'button', onclick: toStart }, '\u2190 Shop');
+    pane.replaceChildren(
+      h('div', { class: 'shop-page' }, ...hooks.header(lib), back, h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, title), offline), ...body)),
+    );
   };
 
   const draw = () => {
     if (closed) return;
     offline.hidden = navigator.onLine && !unreachable;
-    drawTabs();
+    const slim = tab === 'scan' || tab === 'type';
+    top.hidden = !slim;
+    if (slim) {
+      top.replaceChildren(
+        h('h2', {}, tab === 'scan' ? 'Scan a barcode' : 'Type it in'),
+        offline,
+        h('button', { class: 'btn btn--small', type: 'button', onclick: toStart }, 'Done'),
+      );
+    }
     pane.className = `shop-pane shop-pane--${tab}`;
-    if (tab === 'scan') drawScan();
+    if (tab === 'start') drawStart();
+    else if (tab === 'scan') drawScan();
     else if (tab === 'type') drawType();
     else if (tab === 'list') drawList();
     else drawTrip();
     holdCamera();
+  };
+
+  // ---------------------------------------------------------------- the start page
+
+  const typeIt = () => {
+    typed = blank();
+    open('type');
+  };
+
+  function drawStart() {
+    const way = (icon: Element, label: string, action: () => void, primary = false) =>
+      h('button', { class: `btn btn--big btn--block${primary ? ' btn--primary' : ''}`, type: 'button', onclick: action }, icon, label);
+    const link = (t: Tab, title: string, line: string, more: string) =>
+      h(
+        'div',
+        { class: 'box-card' },
+        h(
+          'a',
+          {
+            class: 'box-card-main shop-link',
+            href: `${SHOP}/${t}`,
+            onclick: (e: Event) => {
+              e.preventDefault();
+              open(t);
+            },
+          },
+          h('strong', {}, title),
+          h('span', {}, line),
+          more ? h('span', { class: 'small muted' }, more) : '',
+        ),
+      );
+
+    const rows = shoppingList(shopLib(), bought()).flatMap((g) => g.rows);
+    const wanted = rows.reduce((n, r) => n + r.wanted, 0);
+    const names = rows.slice(0, 3).map((r) => r.name).join(', ');
+
+    const trip = currentTrip();
+    const got = trip.items.filter((i) => i.bought);
+    const looked = trip.items.length - got.length;
+    const { t, facts, total } = tripSummary();
+    const unsaved = queueItems().filter((q) => q.session === SHOP_SESSION && isPending(q)).length;
+
+    page(
+      'Shop',
+      // The ways to check a comic. A photo of the cover goes between these once there's AI to read it.
+      h('div', { class: 'shop-ways' }, way(barcodeIcon(), 'Scan a barcode', () => open('scan'), true), way(keyboardIcon(), 'Type it in', typeIt)),
+      link(
+        'list',
+        'Shopping list',
+        !lib ? 'Loading\u2026' : wanted ? `${plural(wanted, 'comic')} to look for in ${rows.length} series` : 'Nothing to look for yet',
+        rows.length > 3 ? `${names}, and ${rows.length - 3} more` : names,
+      ),
+      link(
+        'trip',
+        'This trip',
+        t.count ? total : 'Nothing bought yet',
+        [...facts, looked ? `Looked at ${looked}${t.count ? ' more' : ''}` : '', unsaved ? `Still to save: ${unsaved}` : ''].filter(Boolean).map((x) => `${x}.`).join(' '),
+      ),
+    );
+  }
+
+  /** What was bought, in words, for the start page and the trip page. */
+  const tripSummary = () => {
+    const t = tripTotals(currentTrip().items.flatMap((i) => (i.bought ? [i.bought] : [])));
+    const facts = [
+      t.gaps ? `Filled ${plural(t.gaps, 'gap')}` : '',
+      t.wants ? `${t.wants} from your wanted list` : '',
+      t.noPrice && t.noPrice < t.count ? `${t.noPrice} without a price` : '',
+    ].filter(Boolean);
+    return { t, facts, total: `${plural(t.count, 'comic')}${t.noPrice < t.count ? `, ${paidPrice(t.paid)}` : ''}` };
   };
 
   /** The camera doesn't read while the card is asking something. */
@@ -241,7 +331,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       pane.replaceChildren(
         camera.video,
         h('div', { class: 'scanner-guide', 'aria-hidden': 'true' }),
-        h('div', { class: 'shop-scan-top' }, camera.status, camera.addOnEntry, h('div', { class: 'shop-scan-buttons' }, camera.torch, closeCamera())),
+        h('div', { class: 'shop-scan-top' }, camera.status, camera.addOnEntry, camera.torch),
       );
       void camera.video.play().catch(() => undefined);
       return;
@@ -262,12 +352,10 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
               'Turn the camera on',
             )
           : '',
-        closeCamera(cameraError ? 'Find the series instead' : 'Cancel'),
+        cameraError ? h('button', { class: 'btn', type: 'button', onclick: typeIt }, 'Type it in instead') : '',
       ),
     );
   }
-
-  const closeCamera = (label = 'Close camera') => h('button', { class: 'btn', type: 'button', onclick: () => pickTab('type') }, label);
 
   /** Same comic, not bought yet: carry on with it instead of listing it twice. */
   const remember = (item: TripItem): TripItem => {
@@ -704,7 +792,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     if (current === item) drawCard();
   }
 
-  // ---------------------------------------------------------------- the start page: scan, or series then number
+  // ---------------------------------------------------------------- Type it in: series, then number
 
   interface Typed {
     query: string;
@@ -770,12 +858,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         { class: 'shop-page' },
         typed.digits
           ? h('p', {}, 'Pick the series this barcode belongs to.')
-          : h(
-              'div',
-              { class: 'shop-ways' },
-              h('button', { class: 'btn btn--primary btn--big', type: 'button', onclick: () => open('scan') }, barcodeIcon(), 'Scan a barcode'),
-            ),
-        typed.digits ? '' : h('h3', { class: 'shop-publisher' }, 'Or find the series'),
+          : h('p', { class: 'muted' }, 'Pick the series, then type the number.'),
         input,
         results,
       ),
@@ -901,36 +984,27 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     };
     input.addEventListener('input', fill);
     if (total) fill();
-    pane.replaceChildren(
-      h(
-        'div',
-        { class: 'shop-page' },
-        total
-          ? h('p', {}, `${plural(total, 'comic')} to look for, sorted like the bins: publisher, series, number. Tap one when you find it.`)
-          : h('p', { class: 'muted' }, lib ? 'Nothing to look for. Set a series to \u201cFull run\u201d or tap Want it on a comic, and it shows up here.' : 'Your collection hasn\u2019t loaded yet.'),
-        total ? input : '',
-        body,
-      ),
+    page(
+      'Shopping list',
+      total
+        ? h('p', {}, `${plural(total, 'comic')} to look for, sorted like the bins: publisher, series, number. Tap one when you find it.`)
+        : h('p', { class: 'muted' }, lib ? 'Nothing to look for. Set a series to \u201cFull run\u201d or tap Want it on a comic, and it shows up here.' : 'Your collection hasn\u2019t loaded yet.'),
+      total ? input : '',
+      body,
     );
   }
 
   // ---------------------------------------------------------------- the trip
 
-  let leaving = false;
   function drawTrip() {
     const trip = currentTrip();
     const got = trip.items.filter((i) => i.bought);
     const looked = trip.items.filter((i) => !i.bought);
-    const t = tripTotals(got.map((i) => i.bought!));
+    const { facts, total } = tripSummary();
     const waiting = queueItems().filter((q) => q.session === SHOP_SESSION && isPending(q));
     const failed = waiting.filter((q) => q.state === 'failed');
     const saving = waiting.length;
     const connected = navigator.onLine && !unreachable;
-    const facts = [
-      t.gaps ? `Filled ${plural(t.gaps, 'gap')}` : '',
-      t.wants ? `${t.wants} from your wanted list` : '',
-      t.noPrice && t.noPrice < t.count ? `${t.noPrice} without a price` : '',
-    ].filter(Boolean);
     const row = (i: TripItem) => {
       const v = i.bought ? null : verdictOf(i);
       const barcode = i.digits ? parseComicBarcode(i.digits.slice(0, 12), i.digits.slice(12) || null) : null;
@@ -952,57 +1026,45 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         ),
       );
     };
-    pane.replaceChildren(
-      h(
-        'div',
-        { class: 'shop-page' },
-        trip.startedAt ? h('p', { class: 'muted' }, `Trip started ${new Date(trip.startedAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}`) : '',
-        h('p', { class: 'trip-total' }, got.length ? `${plural(t.count, 'comic')}${t.noPrice < t.count ? `, ${paidPrice(t.paid)}` : ''}` : 'Nothing bought yet'),
-        facts.length ? h('p', {}, `${facts.join('. ')}.`) : '',
-        saving > failed.length
-          ? h('p', { class: 'muted' }, `Still to save: ${saving - failed.length}. ${connected ? 'That finishes in the background.' : 'Safe on this phone until there\u2019s a signal.'}`)
-          : '',
-        failed.length
-          ? h(
-              'p',
-              { class: 'error' },
-              `Not saved yet: ${failed.length}. ${failed[0].message ?? ''} `,
-              h('button', { class: 'btn btn--small', type: 'button', onclick: () => (retryAll(), draw()) }, 'Retry'),
-            )
-          : '',
-        got.length ? h('ul', { class: 'shop-items' }, ...got.map(row)) : '',
-        looked.length ? h('h3', { class: 'shop-publisher' }, 'Looked at') : '',
-        looked.length ? h('ul', { class: 'shop-items' }, ...looked.map(row)) : '',
-        trip.items.length
-          ? h(
-              'div',
-              { class: 'actions' },
-              h(
-                'button',
-                {
-                  class: `btn btn--block${leaving ? ' btn--primary' : ''}`,
-                  type: 'button',
-                  onclick: () => {
-                    endTrip();
-                    hooks.exit();
-                  },
+    page(
+      'This trip',
+      trip.startedAt ? h('p', { class: 'muted' }, `Trip started ${new Date(trip.startedAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}`) : '',
+      h('p', { class: 'trip-total' }, got.length ? total : 'Nothing bought yet'),
+      facts.length ? h('p', {}, `${facts.join('. ')}.`) : '',
+      saving > failed.length
+        ? h('p', { class: 'muted' }, `Still to save: ${saving - failed.length}. ${connected ? 'That finishes in the background.' : 'Safe on this phone until there\u2019s a signal.'}`)
+        : '',
+      failed.length
+        ? h(
+            'p',
+            { class: 'error' },
+            `Not saved yet: ${failed.length}. ${failed[0].message ?? ''} `,
+            h('button', { class: 'btn btn--small', type: 'button', onclick: () => (retryAll(), draw()) }, 'Retry'),
+          )
+        : '',
+      got.length ? h('ul', { class: 'shop-items' }, ...got.map(row)) : '',
+      looked.length ? h('h3', { class: 'shop-publisher' }, 'Looked at') : '',
+      looked.length ? h('ul', { class: 'shop-items' }, ...looked.map(row)) : '',
+      trip.items.length
+        ? h(
+            'div',
+            { class: 'actions' },
+            h(
+              'button',
+              {
+                class: 'btn btn--primary btn--block',
+                type: 'button',
+                onclick: () => {
+                  endTrip();
+                  hooks.exit();
                 },
-                'Finish trip',
-              ),
-              leaving ? h('button', { class: 'btn btn--block', type: 'button', onclick: () => hooks.exit() }, 'Leave, and carry on with this trip later') : '',
-              h('p', { class: 'muted small' }, `Finishing clears this page. What you bought ${saving ? 'still goes' : 'stays'} in your inbox.`),
-            )
-          : h('p', { class: 'muted' }, 'Comics you check and buy are listed here until you finish the trip.'),
-      ),
+              },
+              'Finish trip',
+            ),
+            h('p', { class: 'muted small' }, `Finishing clears this page. What you bought ${saving ? 'still goes' : 'stays'} in your inbox.`),
+          )
+        : h('p', { class: 'muted' }, 'Comics you check and buy are listed here until you finish the trip.'),
     );
-  }
-
-  /** Done: straight home from an empty trip, otherwise past the summary. */
-  function done() {
-    if (!currentTrip().items.length || (tab === 'trip' && leaving)) return hooks.exit();
-    leaving = true;
-    open('trip');
-    pane.scrollTop = 0;
   }
 
   // ---------------------------------------------------------------- keeping up to date
@@ -1027,7 +1089,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       if (closed) return;
       offline.hidden = navigator.onLine && !unreachable;
       if (current && !paying) drawCard();
-      if (tab === 'list' || tab === 'trip') draw();
+      if (tab === 'start' || tab === 'list' || tab === 'trip') draw();
       // Don't redraw a page someone is typing on.
       else if (tab === 'type' && !typed.series && (first || !typed.query)) draw();
     })();
@@ -1039,6 +1101,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     void refresh().then(retryWaiting);
   };
   const onOffline = () => (offline.hidden = false);
+  window.addEventListener('hashchange', onHash);
   window.addEventListener('online', onOnline);
   window.addEventListener('offline', onOffline);
   // Signal can come back without the phone saying so.
@@ -1048,14 +1111,13 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     void retryWaiting();
   }, 30_000);
   const stopTripListener = onTripChange(() => {
-    drawTabs();
-    if (tab === 'trip') draw();
+    if (tab === 'start' || tab === 'trip') draw();
     if (current?.bought && !paying) drawCard();
   });
   // Once purchases are saved, load the collection again so the next verdict counts them.
   let saved = 0;
   const stopQueueListener = onQueueChange((q) => {
-    if (q?.session === SHOP_SESSION && tab === 'trip') draw();
+    if (q?.session === SHOP_SESSION && (tab === 'start' || tab === 'trip')) draw();
     if (!q || q.session !== SHOP_SESSION || isPending(q)) return;
     clearTimeout(saved);
     saved = window.setTimeout(() => void refresh(), 1500);
@@ -1067,6 +1129,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     stopCamera();
     clearInterval(timer);
     clearTimeout(saved);
+    window.removeEventListener('hashchange', onHash);
     window.removeEventListener('online', onOnline);
     window.removeEventListener('offline', onOffline);
     stopTripListener();
@@ -1074,6 +1137,11 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   };
 
   root.replaceChildren(screen);
+  // Opening the app at the camera's address doesn't turn the camera on.
+  if (tab === 'scan') {
+    history.replaceState(null, '', SHOP);
+    tab = 'start';
+  }
   draw();
   void savedCollection(hooks.userId).then((s) => {
     if (s && !lib && !closed) {
