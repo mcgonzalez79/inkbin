@@ -4,7 +4,8 @@
 // land in). Pages at #/boxes and #/box/<id>, a sheet to make or edit a box, and a sheet to move
 // comics into a box, used from the issue card, the series page and a box's own page.
 
-import { comicTitle, openSheet, thumb } from './comic';
+import { comicTitle, deleteAndOffer, openSheet, thumb } from './comic';
+import { showMessage } from './undo';
 import { h } from './dom';
 import { createBox, deleteBox, moveCopies, saveBoxOrder, signComics, updateBox, type Library } from './library';
 import {
@@ -144,7 +145,7 @@ export function boxesPage(lib: Library, hooks: BoxHooks): Array<Node | string> {
 // ---------------------------------------------------------------- one box
 
 /** Ticked comics on a box page, kept across redraws. */
-let picking: { boxId: number; ids: Set<number> } | null = null;
+let picking: { boxId: number; ids: Set<number>; armed?: boolean } | null = null;
 /** What is typed in a box page's search, kept across redraws. */
 let finding: { boxId: number; query: string; filters: Filters; sort: SortKey; open: boolean } = {
   boxId: 0,
@@ -292,7 +293,7 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
               redraw();
             },
           },
-          b.type === 'inbox_bin' ? 'Put comics away' : 'Move comics',
+          b.type === 'inbox_bin' ? 'Put comics away' : 'Select',
         )
       : '',
     copyNote,
@@ -327,13 +328,40 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
             },
           }),
       },
-      count ? `Move ${plural(count, 'comic')}\u2026` : 'Tick comics to move',
+      count ? `Move ${plural(count, 'comic')}\u2026` : 'Tick comics',
+    );
+    const chosen = s.comics.filter((c) => pick.ids.has(c.id));
+    const deleteBtn = h(
+      'button',
+      {
+        class: 'btn btn--small btn--danger',
+        type: 'button',
+        disabled: count === 0,
+        onclick: async (e: Event) => {
+          const btn = e.currentTarget as HTMLButtonElement;
+          if (!pick.armed) {
+            pick.armed = true;
+            btn.textContent = `Tap again to delete ${plural(count, 'comic')}`;
+            return;
+          }
+          btn.disabled = true;
+          picking = null;
+          try {
+            await deleteAndOffer(chosen, { changed: hooks.changed }, count === 1 ? comicTitle(chosen[0]) : plural(count, 'comic'));
+          } catch (err) {
+            showMessage(err instanceof Error ? err.message : 'Could not delete them.');
+            redraw();
+          }
+        },
+      },
+      count ? `Delete ${plural(count, 'comic')}` : 'Delete',
     );
     const all = shown.length > 0 && shown.every((c) => pick.ids.has(c.id));
     bar = h(
       'div',
       { class: 'pick-bar' },
       moveBtn,
+      deleteBtn,
       h(
         'button',
         {
@@ -344,6 +372,7 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
               if (all) pick.ids.delete(c.id);
               else pick.ids.add(c.id);
             }
+            pick.armed = false;
             redraw();
           },
         },
@@ -377,6 +406,7 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
     tick.addEventListener('change', () => {
       if (tick.checked) pick.ids.add(c.id);
       else pick.ids.delete(c.id);
+      pick.armed = false;
       redraw();
     });
     return h('label', { class: `item item--pick${tick.checked ? ' picked' : ''}` }, tick, ...body);

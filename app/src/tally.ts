@@ -117,7 +117,7 @@ export interface Want {
 
 export const wantKey = (w: Pick<Want, 'seriesKey' | 'issue' | 'variant'>) => `${w.seriesKey}#${norm(w.issue)}|${norm(w.variant)}`;
 
-const sameIssue = (a: string, b: string) => {
+export const sameIssue = (a: string, b: string) => {
   const x = issueNumber(a);
   const y = issueNumber(b);
   return x !== null && y !== null ? x === y : norm(a.replace(/^#/, '')) === norm(b.replace(/^#/, ''));
