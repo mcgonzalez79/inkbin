@@ -252,7 +252,7 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
                       redraw();
                     },
                   },
-                  'Clear',
+                  'Clear search',
                 ),
               )
             : '',

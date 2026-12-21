@@ -246,7 +246,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
             'div',
             { class: 'result-head' },
             h('p', {}, `${found.length} of ${plural(lib.comics.length, 'comic')} match, about ${money(found.reduce((s, c) => s + c.value, 0))}`),
-            h('button', { class: 'btn btn--small', type: 'button', onclick: clearSearch }, 'Clear'),
+            h('button', { class: 'btn btn--small', type: 'button', onclick: clearSearch }, 'Clear search'),
           ),
           ...(found.length ? items.map(comicRow) : [h('p', { class: 'muted' }, 'Nothing matches. Check the spelling or clear a filter.')]),
           nav,

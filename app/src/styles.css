@@ -973,9 +973,14 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  margin-bottom: 12px;
 }
 .result-head p {
   margin: 0;
+}
+.result-head .btn {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* Series cards and comic rows. */
