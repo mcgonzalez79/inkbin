@@ -1,7 +1,10 @@
 // Settings: appearance, backup (JSON), spreadsheet export (CSV), restore, and the account.
 
 import { backupFileName, buildBackup, fingerprint, parseBackup, planRestore, shownDetails, toCsv, type Backup, type BackupCopy, type BoxRow, type FullCopyRow, type WantedRow } from './backup';
+import { deleteConfirmed, deleteSummary } from './danger';
+import { loadSamples, onSampleProgress, removeSamples, sampleRunning } from './samples';
 import { h } from './dom';
+import { openSheet } from './comic';
 import type { Library } from './library';
 import { toComic, yearVerified, plural } from './model';
 import { supabase } from './supabase';
@@ -238,15 +241,8 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
     'click',
     busy(backupBtn, async () => {
       say('Making the backup\u2026');
-      const all = await loadAll();
-      const backup = buildBackup(all.rows, all.boxes, all.seriesGoals, all.manualGoals, new Date(), all.wanted);
-      download(backupFileName('backup', 'json'), 'application/json', JSON.stringify(backup, null, 1));
-      try {
-        localStorage.setItem(`inkbin.lastBackup.${o.userId}`, new Date().toISOString());
-      } catch {
-        /* ignore */
-      }
-      say(`Backup downloaded: ${plural(all.rows.length, 'comic')}. Keep it somewhere other than this phone.`);
+      const n = await downloadBackup(o.userId);
+      say(`Backup downloaded: ${plural(n, 'comic')}. Keep it somewhere other than this phone.`);
     }),
   );
 
@@ -329,6 +325,8 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
       h('p', {}, `Signed in as ${o.email}${o.isDemo ? ' (demo account)' : ''}.`),
       h('button', { class: 'btn', type: 'button', onclick: () => supabase!.auth.signOut() }, 'Sign out'),
 
+      ...sampleSection(o),
+
       h('h3', {}, 'About'),
       h(
         'p',
@@ -342,8 +340,173 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
         '.',
       ),
       h('p', { class: 'muted small' }, buildLine()),
+      ...(o.isDemo ? [] : deleteSection(o)),
     ),
   ];
+}
+
+// ---------------------------------------------------------------- backup, shared by Delete all data
+
+/** Downloads a JSON backup of everything; returns how many comics it holds. */
+async function downloadBackup(userId: string): Promise<number> {
+  const all = await loadAll();
+  const backup = buildBackup(all.rows, all.boxes, all.seriesGoals, all.manualGoals, new Date(), all.wanted);
+  download(backupFileName('backup', 'json'), 'application/json', JSON.stringify(backup, null, 1));
+  try {
+    localStorage.setItem(`inkbin.lastBackup.${userId}`, new Date().toISOString());
+  } catch {
+    /* ignore */
+  }
+  return all.rows.length;
+}
+
+// ---------------------------------------------------------------- sample comics
+
+/** Demo account: Reset demo. Others: Remove sample comics, while there are any. */
+function sampleSection(o: SettingsOptions): Array<Node | string> {
+  const samples = o.lib.sampleCount ?? 0;
+  if (!o.isDemo && !samples) return [];
+  const line = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
+  const label = o.isDemo ? 'Reset demo' : 'Remove sample comics';
+  const btn = h('button', { class: 'btn btn--small', type: 'button' }, label) as HTMLButtonElement;
+  btn.disabled = sampleRunning();
+  const stop = onSampleProgress((text, error) => {
+    if (!line.isConnected && !sampleRunning()) return stop();
+    line.textContent = text;
+    line.classList.toggle('error', error);
+  });
+  let armed = false;
+  btn.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      btn.textContent = o.isDemo ? 'Tap again to reset' : `Tap again to remove ${plural(samples, 'sample comic')}`;
+      return;
+    }
+    armed = false;
+    btn.textContent = label;
+    btn.disabled = true;
+    try {
+      if (o.isDemo) {
+        const answer = await loadSamples(true);
+        if (answer.ok) await o.changed();
+      } else {
+        const n = await removeSamples();
+        lastStatus = { text: `Removed ${plural(n, 'sample comic')}. Your own comics are all still here.`, error: false };
+        await o.changed();
+      }
+    } catch (e) {
+      line.textContent = e instanceof Error ? e.message : 'Something went wrong.';
+      line.classList.add('error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  return [
+    h('h3', {}, o.isDemo ? 'Demo account' : 'Sample comics'),
+    h(
+      'p',
+      { class: 'muted small' },
+      o.isDemo
+        ? 'Puts this demo account back to the sample collection. Everything changed here goes.'
+        : `${plural(samples, 'sample comic')} ${samples === 1 ? 'is' : 'are'} in your collection. Removing them takes away only the samples, their boxes and their wanted comics. Your own comics stay.`,
+    ),
+    h('div', { class: 'row' }, btn),
+    line,
+  ];
+}
+
+// ---------------------------------------------------------------- delete all data (not on the demo account)
+
+function deleteSection(o: SettingsOptions): Array<Node | string> {
+  return [
+    h(
+      'details',
+      { class: 'danger-zone' },
+      h('summary', {}, 'Delete all data'),
+      h('p', { class: 'muted small' }, 'Removes every comic, box, goal and wanted comic from your account, so you can start again. You can download a backup first.'),
+      h('button', { class: 'btn btn--small btn--danger', type: 'button', onclick: () => deleteSheet(o) }, 'Delete all data\u2026'),
+    ),
+  ];
+}
+
+async function deleteEverything(userId: string) {
+  const { error } = await supabase!.rpc('delete_my_data');
+  if (error) {
+    throw new Error(
+      /delete_my_data/.test(error.message)
+        ? 'Delete all data needs the milestone 9 migration (docs/SETUP.md, section 10).'
+        : `Nothing was deleted: ${error.message}`,
+    );
+  }
+  // Own cover photos, now that no comic points at them. Best effort.
+  for (let round = 0; round < 50; round++) {
+    const { data } = await supabase!.storage.from('photos').list(userId, { limit: 100 });
+    const paths = (data ?? []).filter((f) => f.name).map((f) => `${userId}/${f.name}`);
+    if (!paths.length) break;
+    const { error: gone } = await supabase!.storage.from('photos').remove(paths);
+    if (gone) break;
+  }
+}
+
+function deleteSheet(o: SettingsOptions) {
+  const { dialog, close } = openSheet('Delete all data');
+  const lib = o.lib;
+  const lines = deleteSummary({
+    comics: lib.comics.length,
+    boxes: lib.boxes.filter((b) => b.type !== 'inbox_bin').length,
+    series: lib.series.length,
+    wants: lib.wants.length,
+    photos: lib.comics.filter((c) => c.ownPhoto).length,
+  });
+  const error = h('p', { class: 'status error', role: 'alert' });
+  const typed = h('input', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-label': 'Type DELETE to confirm' }) as HTMLInputElement;
+  const del = h('button', { class: 'btn btn--danger', type: 'submit', disabled: true }, 'Delete everything') as HTMLButtonElement;
+  typed.addEventListener('input', () => (del.disabled = !deleteConfirmed(typed.value)));
+
+  const backup = h('button', { class: 'btn', type: 'button' }, 'Download a backup first') as HTMLButtonElement;
+  backup.addEventListener('click', async () => {
+    backup.disabled = true;
+    try {
+      const n = await downloadBackup(o.userId);
+      backup.textContent = `Backup downloaded (${plural(n, 'comic')})`;
+    } catch (e) {
+      error.textContent = e instanceof Error ? e.message : 'The backup failed.';
+      backup.disabled = false;
+    }
+  });
+
+  const form = h(
+    'form',
+    {
+      class: 'edit-form',
+      onsubmit: async (e: Event) => {
+        e.preventDefault();
+        if (!deleteConfirmed(typed.value)) return;
+        del.disabled = true;
+        error.textContent = '';
+        try {
+          await deleteEverything(o.userId);
+          lastStatus = { text: 'All your data was deleted. Your account is ready for new comics.', error: false };
+          close();
+          await o.changed();
+        } catch (err) {
+          error.textContent = err instanceof Error ? err.message : 'The delete failed.';
+          del.disabled = false;
+        }
+      },
+    },
+    h('h2', {}, 'Delete all data'),
+    lines.length
+      ? h('div', {}, h('p', {}, 'This deletes from your Inkbin account:'), h('ul', { class: 'delete-list' }, ...lines.map((l) => h('li', {}, l))))
+      : h('p', {}, 'Your account has no comics, boxes or goals to delete.'),
+    h('p', { class: 'muted small' }, 'Your sign-in, your settings and the shared comic details stay. This can\u2019t be undone.'),
+    h('div', { class: 'stack' }, backup),
+    h('label', { class: 'field' }, h('span', {}, 'Type DELETE to confirm'), typed),
+    error,
+    h('div', { class: 'row' }, del, h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel')),
+  );
+  dialog.append(form);
+  dialog.showModal();
 }
 
 /** "Version 0.1.0 · build abc1234 · Dec 19, 2026", for the About section. */

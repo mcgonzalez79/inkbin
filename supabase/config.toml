@@ -5,3 +5,7 @@ project_id = "inkbin"
 # The function checks the signed-in user itself (it works with both the legacy
 # anon key and the newer publishable keys), so the gateway's JWT check is off.
 verify_jwt = false
+
+[functions.demo-reset]
+# Checks the caller itself: the signed-in owner, or the nightly job's DEMO_RESET_KEY.
+verify_jwt = false

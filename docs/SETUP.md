@@ -258,6 +258,56 @@ Barcode lookups now pause the whole queue when Metron or Comic Vine says "slow
 down", back off together after network errors, and show a countdown and a
 **Retry** button on the home screen.
 
+## 10. Sample comics, the demo account and Delete all data
+
+### Run the milestone 9 migration
+
+In **SQL Editor**, run `supabase/migrations/20261224000000_delete_and_demo_reset.sql`
+(safe to run again). It adds a `sample` mark to comics, boxes and wanted comics, and
+database functions for Delete all data, Remove sample comics and the demo reset.
+
+### The demo-reset edge function
+
+It deploys with the lookup function when this merges to main (section 6), and uses the
+same Metron and Comic Vine secrets. It loads the sample collection: about 40 comics in 6
+series, 3 boxes, a few comics to review and years to check, gaps, a duplicate and a short
+wanted list. Every row it adds is marked as a sample.
+
+The very first load looks each sample comic up in Metron, which allows about 18 lookups
+a minute, so it takes a few minutes and shows a countdown while it waits. The issues are
+then in the shared tables, and every later load takes a few seconds.
+
+### Sample comics on a new account
+
+An empty home screen offers **Load sample comics**. Once the owner adds comics of their
+own, Needs a look offers **Remove sample comics** (or Keep them), and Settings has
+**Remove sample comics** while any are left. Removing takes only the samples, their boxes
+and their wanted comics; the owner's own comics stay (any put in a sample box go back to
+the inbox bin).
+
+### The demo account
+
+Its Settings has **Reset demo** (tap twice): wipes the account (comics, boxes, goals,
+wanted list, own photos, any AI key) and loads the sample again. The banner reads
+"Demo account. Changes are reset." The daily lookup cap (`DEMO_DAILY_LOOKUPS`) still
+applies to its own lookups. Delete all data isn't offered, and the database refuses it.
+
+### Reset the demo every night (optional)
+
+1. Make up a long random value, for example with `openssl rand -hex 24`.
+2. Supabase, **Edge Functions → Secrets**: add `DEMO_RESET_KEY` with that value.
+3. GitHub, **Settings → Secrets and variables → Actions → Secrets**: add
+   `DEMO_RESET_KEY` with the same value.
+
+The **Reset the demo account** workflow then runs at 08:00 UTC every night (and from the
+Actions tab by hand). Without the secret it does nothing.
+
+### Delete all data
+
+At the end of Settings, folded away. It shows what will go (comics, boxes, goals, wanted
+list, photos), offers a backup first, and only deletes after you type DELETE. Shared comic
+data and your account and settings stay.
+
 ## Local development
 
 ```sh

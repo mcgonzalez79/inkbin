@@ -1972,3 +1972,31 @@ button.slot.gap {
   font-size: 12px;
   text-align: center;
 }
+
+/* Delete all data: what goes. */
+.delete-list {
+  margin: 6px 0 0;
+  padding-left: 22px;
+  font-weight: 700;
+}
+.delete-list li + li {
+  margin-top: 2px;
+}
+
+/* Delete all data sits folded away at the end of Settings. */
+.danger-zone {
+  margin-top: 28px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.danger-zone summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--mute);
+}
+.danger-zone[open] summary {
+  margin-bottom: 6px;
+}
+.sample-offer h2 {
+  margin-bottom: 4px;
+}

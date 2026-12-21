@@ -1,0 +1,49 @@
+name: Reset the demo account
+
+# Wipes the demo account every night and loads the sample collection again, through the
+# demo-reset edge function. Optional: does nothing until, in Settings > Secrets and
+# variables > Actions, the secret DEMO_RESET_KEY is set (the same value as the Supabase
+# secret DEMO_RESET_KEY). Uses the SUPABASE_URL variable the Pages deploy already has.
+# See docs/SETUP.md, section 10. Run it by hand from the Actions tab any time.
+
+on:
+  schedule:
+    - cron: '0 8 * * *' # 08:00 UTC, 3 or 4 AM in New York
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    env:
+      RESET_KEY: ${{ secrets.DEMO_RESET_KEY }}
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+    steps:
+      - name: Reset
+        run: |
+          if [ -z "$RESET_KEY" ] || [ -z "$SUPABASE_URL" ]; then
+            echo "::notice::DEMO_RESET_KEY or SUPABASE_URL is not set, so the demo account was not reset. See docs/SETUP.md, section 10."
+            exit 0
+          fi
+          call() {
+            curl -sS --fail-with-body -X POST "$SUPABASE_URL/functions/v1/demo-reset" \
+              -H "x-demo-reset-key: $RESET_KEY" -H 'Content-Type: application/json' -d "$1"
+          }
+          answer=$(call '{"step":"start"}')
+          echo "$answer"
+          for attempt in $(seq 1 40); do
+            ok=$(echo "$answer" | jq -r '.ok')
+            if [ "$ok" != "true" ]; then echo "::error::$(echo "$answer" | jq -r '.message')"; exit 1; fi
+            if [ "$(echo "$answer" | jq -r '.done')" = "true" ]; then
+              echo "Demo reset: $(echo "$answer" | jq -r '.total') sample comics. Skipped: $(echo "$answer" | jq -c '.skipped')"
+              exit 0
+            fi
+            wait=$(echo "$answer" | jq -r '.waitSeconds // 0')
+            if [ "$wait" != "0" ]; then echo "Waiting $wait s for the comic database"; sleep "$wait"; fi
+            answer=$(call "{\"step\":\"seed\",\"from\":$(echo "$answer" | jq -r '.next')}")
+            echo "$answer"
+          done
+          echo "::error::The reset did not finish."
+          exit 1

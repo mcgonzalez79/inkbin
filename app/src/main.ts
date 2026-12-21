@@ -233,6 +233,7 @@ async function home(session: Session, next?: HomeAction) {
 
   const screen = collectionScreen(root, {
     userId: session.user.id,
+    isDemo: settings?.account_type === 'demo',
     next,
     settings: (lib, changed) =>
       settingsPage({

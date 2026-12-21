@@ -42,6 +42,8 @@ export interface Library {
   boxes: Box[];
   /** Comics picked for the Wanted list and not owned yet. */
   wants: Want[];
+  /** How many of the comics are sample comics (Load sample comics). */
+  sampleCount?: number;
 }
 
 /** Every copy the owner has, a page of 1000 at a time, plus their collecting goals. */
@@ -64,11 +66,13 @@ export async function loadLibrary(): Promise<Library> {
     const r = await supabase!.from(table).select(`${base}, featured`);
     return r.error && /featured/.test(r.error.message) ? supabase!.from(table).select(base) : r;
   };
-  const [db, manual, boxes, wantRows] = await Promise.all([
+  const [db, manual, boxes, wantRows, samples] = await Promise.all([
     goalRows('user_series', 'series_id'),
     goalRows('user_manual_series', 'key'),
     listBoxes(),
     supabase!.from('wanted_comics').select('id, series_key, series_id, issue_id, title, run, issue, variant, note').order('id'),
+    // Missing until the milestone 9 migration runs: then there are no sample comics.
+    supabase!.from('copies').select('id', { count: 'exact', head: true }).eq('sample', true),
   ]);
   for (const g of (db.data ?? []) as unknown as Array<GoalRow & { series_id: number }>) goals.set(`s:${g.series_id}`, g);
   // Before the milestone 4 migration runs this table is missing; typed series just have no goal yet.
@@ -102,7 +106,7 @@ export async function loadLibrary(): Promise<Library> {
       if (error) console.warn('Could not clear wanted comics you now own', error);
     });
   }
-  return { comics, series, goals, boxes, wants };
+  return { comics, series, goals, boxes, wants, sampleCount: samples.error ? 0 : samples.count ?? 0 };
 }
 
 /** Sets a series' collecting goal and, for a full run, the owner's issue count (null = use the database's). */
