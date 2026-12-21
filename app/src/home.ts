@@ -29,6 +29,7 @@ import {
   rangeText,
   runHint,
   runMap,
+  wholeRunGaps,
   searchTokens,
   seriesBoxes,
   seriesYears,
@@ -160,6 +161,27 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   const openGoals = (list: Series[], intro?: string) =>
     goalSheet({ series: list, changed: reload, intro, latest: () => lib?.series ?? [] });
   const openYears = (list: Series[]) => checkYears({ series: list, changed: reload });
+
+  /** Just what I have series showing their whole run. Kept on this device; hidden by default. */
+  const WHOLE_KEY = 'inkbin-whole-run';
+  const wholeRuns = new Set<string>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem(WHOLE_KEY) ?? '[]') as string[];
+      } catch {
+        return [];
+      }
+    })(),
+  );
+  const setWholeRun = (key: string, on: boolean) => {
+    if (on) wholeRuns.add(key);
+    else wholeRuns.delete(key);
+    try {
+      localStorage.setItem(WHOLE_KEY, JSON.stringify([...wholeRuns]));
+    } catch {
+      // Private browsing: it lasts until the page reloads.
+    }
+  };
 
   let stopped = false;
   /** Select mode on a series page. */
@@ -688,6 +710,8 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   // ---------------------------------------------------------------- series page
 
   async function seriesPage(s: Series): Promise<Array<Node | string>> {
+    // Show the whole run: a Just what I have series can still show the issues it doesn't have.
+    const whole = s.goal === 'just_what_i_have' && wholeRuns.has(s.key);
     if (sel && sel.key !== s.key) sel = null;
     if (sel) for (const id of [...sel.ids]) if (!s.comics.some((c) => c.id === id)) sel.ids.delete(id);
     await signComics(s.comics);
@@ -768,6 +792,23 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
           ),
         );
       }
+      if (s.goal === 'just_what_i_have' && s.owned.length) {
+        goal.push(
+          h(
+            'button',
+            {
+              class: 'btn btn--small whole-toggle',
+              type: 'button',
+              'aria-pressed': whole ? 'true' : 'false',
+              onclick: () => {
+                setWholeRun(s.key, !whole);
+                void draw();
+              },
+            },
+            whole ? 'Hide the whole run' : 'Show the whole run',
+          ),
+        );
+      }
       goal.push(goalNote);
     }
 
@@ -783,7 +824,11 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
               : `No gaps between #${s.owned[0]} and #${hi}.`
             : '';
     const note =
-      s.goal === 'full_run' && !s.total && hi
+      whole && !s.total && hi
+        ? `The length of the run isn\u2019t known, so the run is shown up to your highest, #${hi}.`
+        : whole
+          ? 'The empty slots are issues you don\u2019t have. They aren\u2019t counted as missing. Tap one to look it up.'
+      : s.goal === 'full_run' && !s.total && hi
         ? `The length of the run isn\u2019t known, so issues are only counted up to your highest, #${hi}.`
         : s.goal || s.key === 'm:|'
           ? ''
@@ -817,13 +862,13 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       missingLine ? h('p', { class: 'missing-line' }, missingLine) : '',
       (s.goal === 'full_run' && s.missingCount) || seriesWants(s).length ? h('p', { class: 'small' }, h('a', { href: '#/wanted' }, 'See the whole wanted list \u2192')) : '',
       wantedHere(s),
-      runMapView(s),
+      runMapView(s, whole),
       note ? h('p', { class: 'muted small' }, note) : '',
       selectBar(s),
       h(
         'div',
         { class: 'grid' },
-        ...issueGrid(s)
+        ...issueGrid(s, whole ? wholeRunGaps(s) : s.missing)
           .filter((cell) => !sel || cell.kind === 'comic')
           .map((cell) => (cell.kind === 'comic' ? coverCell(cell.comic) : gapCell(cell.from, cell.to, s))),
       ),
@@ -1039,8 +1084,8 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     if (now && now.key !== s.key) openSeries(now);
   }
 
-  function runMapView(s: Series) {
-    const map = runMap(s);
+  function runMapView(s: Series, whole = false) {
+    const map = runMap(s, whole);
     if (!map) return '';
     const cells: Node[] = [];
     for (let r = 1; r <= map.end; r += 10) {
@@ -1073,7 +1118,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         h('span', {}, h('b', {}), 'Owned'),
         h('span', {}, h('b', { class: 'm' }), map.faded ? 'Not owned yet' : 'Missing'),
       ),
-      map.faded ? h('p', { class: 'muted small' }, 'Choose \u201cFull run\u201d above to count the faded squares as missing.') : '',
+      map.faded && !whole ? h('p', { class: 'muted small' }, 'Choose \u201cFull run\u201d above to count the faded squares as missing.') : '',
     );
   }
 

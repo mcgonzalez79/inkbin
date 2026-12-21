@@ -2138,3 +2138,7 @@ button.slot.gap {
 .missing-body .card-top .cover {
   width: 120px;
 }
+.whole-toggle {
+  display: block;
+  margin-top: 10px;
+}

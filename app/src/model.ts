@@ -464,10 +464,10 @@ export const reviewOrder = (comics: Comic[]) =>
 export type GridCell = { kind: 'comic'; comic: Comic } | { kind: 'missing'; from: number; to: number };
 
 /** Owned issues in order with missing ones between; gaps longer than 13 issues collapse into one cell. */
-export function issueGrid(s: Series): GridCell[] {
+export function issueGrid(s: Series, missing: Array<[number, number]> = s.missing): GridCell[] {
   const parts: Array<[number, GridCell]> = [];
   for (const c of s.comics) if (c.num !== null) parts.push([c.num, { kind: 'comic', comic: c }]);
-  for (const [a, b] of s.missing) {
+  for (const [a, b] of missing) {
     if (b - a + 1 <= 13) for (let n = a; n <= b; n++) parts.push([n, { kind: 'missing', from: n, to: n }]);
     else parts.push([a, { kind: 'missing', from: a, to: b }]);
   }
@@ -477,10 +477,20 @@ export function issueGrid(s: Series): GridCell[] {
   return cells;
 }
 
+/**
+ * "Show the whole run" on a Just what I have series: every issue you don't have, from #1 to the end
+ * of the run (or your highest issue when the length isn't known). Nothing here counts as missing.
+ */
+export function wholeRunGaps(s: Series): Array<[number, number]> {
+  if (!s.owned.length) return [];
+  const end = Math.max(s.total, s.owned[s.owned.length - 1]);
+  return end > 600 ? [] : gaps(s.owned, 1, end);
+}
+
 /** The run map: 1 to the end of the run (or the highest owned), up to 600 issues. Null when not drawn. */
-export function runMap(s: Series): { end: number; owned: Set<number>; faded: boolean } | null {
-  if (s.goal === 'just_what_i_have' || !s.owned.length) return null;
-  const end = Math.max(s.goal === 'full_run' ? s.total : 0, s.owned[s.owned.length - 1]);
+export function runMap(s: Series, whole = false): { end: number; owned: Set<number>; faded: boolean } | null {
+  if ((s.goal === 'just_what_i_have' && !whole) || !s.owned.length) return null;
+  const end = Math.max(s.goal === 'full_run' || whole ? s.total : 0, s.owned[s.owned.length - 1]);
   if (end < 2 || end > 600) return null;
   return { end, owned: new Set(s.owned), faded: s.goal !== 'full_run' };
 }
