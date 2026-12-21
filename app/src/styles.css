@@ -2131,7 +2131,9 @@ button.slot.gap {
   border-style: dashed;
 }
 .missing-actions {
-  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .missing-body .card-top .cover {
   width: 120px;

@@ -37,7 +37,9 @@ export async function showMissing(m: MissingComic, hooks: MissingHooks) {
   const name = `${seriesName(m.title, m.run)} #${m.issue}`;
   const { dialog, close } = openSheet(name, { swipe: true });
   const body = h('div', { class: 'missing-body', 'aria-live': 'polite' }, h('p', { class: 'muted' }, 'Looking it up\u2026'));
-  const actions = h('div', { class: 'row missing-actions' });
+  const actions = h('div', { class: 'missing-actions' });
+  // Whether it's on the Wanted list, shown under the title.
+  const wantLine = h('p', { class: 'muted small' });
   const error = h('p', { class: 'error', role: 'alert' });
   error.hidden = true;
   let found: { issue: SavedIssue; credit?: Credit } | null = null;
@@ -47,7 +49,7 @@ export async function showMissing(m: MissingComic, hooks: MissingHooks) {
     const have = h(
       'button',
       {
-        class: 'btn btn--primary',
+        class: 'btn btn--small btn--primary',
         type: 'button',
         onclick: () => {
           close();
@@ -56,13 +58,18 @@ export async function showMissing(m: MissingComic, hooks: MissingHooks) {
       },
       'I have this',
     );
-    const wantBit: Node = m.inFullRun
-      ? h('p', { class: 'small muted' }, '\u2605 On your wanted list, because you\u2019re collecting the full run.')
+    wantLine.textContent = m.inFullRun
+      ? 'You don\u2019t have this one. \u2605 It\u2019s on your wanted list, because you\u2019re collecting the full run.'
+      : want
+        ? 'You don\u2019t have this one. \u2605 It\u2019s on your wanted list.'
+        : 'You don\u2019t have this one.';
+    const wantBit: Node | string = m.inFullRun
+      ? ''
       : want
         ? h(
             'button',
             {
-              class: 'btn',
+              class: 'btn btn--small',
               type: 'button',
               onclick: async (e: Event) => {
                 (e.currentTarget as HTMLButtonElement).disabled = true;
@@ -76,12 +83,12 @@ export async function showMissing(m: MissingComic, hooks: MissingHooks) {
                 }
               },
             },
-            '\u2605 Wanted: take it off',
+            'Take off wanted list',
           )
         : h(
             'button',
             {
-              class: 'btn',
+              class: 'btn btn--small',
               type: 'button',
               onclick: async (e: Event) => {
                 (e.currentTarget as HTMLButtonElement).disabled = true;
@@ -121,7 +128,7 @@ export async function showMissing(m: MissingComic, hooks: MissingHooks) {
         'div',
         { class: 'card-top' },
         art ? h('img', { class: 'cover', src: art, alt: '', referrerpolicy: 'no-referrer' }) : h('div', { class: 'cover cover--none' }, 'No cover'),
-        h('div', {}, h('h2', {}, title), h('p', { class: 'muted small' }, 'You don\u2019t have this one.')),
+        h('div', {}, h('h2', {}, title), wantLine),
       ),
       h('div', { class: 'vrows' }, ...rows.map(([k, v]) => h('div', { class: 'vrow' }, h('span', {}, k), h('span', {}, v)))),
       credit
@@ -134,6 +141,7 @@ export async function showMissing(m: MissingComic, hooks: MissingHooks) {
   const notFound = (text: string, retry?: () => void) => {
     body.replaceChildren(
       h('h2', {}, name),
+      wantLine,
       h('p', { class: 'muted' }, text),
       retry ? h('button', { class: 'btn btn--small', type: 'button', onclick: retry }, 'Try again') : '',
     );
@@ -177,7 +185,7 @@ export async function showMissing(m: MissingComic, hooks: MissingHooks) {
     }
   };
 
-  dialog.append(sheetHead(close), body, error, actions);
+  dialog.append(sheetHead(close, actions), body, error);
   dialog.showModal();
 
   // Someone may have looked this issue up already; then no outside lookup is needed.
