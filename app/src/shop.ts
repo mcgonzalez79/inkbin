@@ -7,12 +7,12 @@
 
 import { describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode';
 import { beeper, cameraProblem, openCamera, type Camera } from './camera';
-import { choiceButton } from './comic';
+import { choiceButton, nameList, openSheet, sheetHead } from './comic';
 import { warmUpDecoder } from './decoder';
 import { h } from './dom';
 import { issueCover, loadLibrary, removeWantRow, savedIssue, signComics, thumbUrl, type Library } from './library';
 import { runLookup, type LookupRequest, type LookupResponse, type SavedIssue } from './lookup';
-import { sameRun } from './missinginfo';
+import { creatorLines, sameRun } from './missinginfo';
 import { boxIdOf, norm, plural, type Comic } from './model';
 import { dequeue, enqueue, isPending, onQueueChange, queueItems, retryAll } from './queue';
 import { supabase } from './supabase';
@@ -282,7 +282,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   };
 
   /** The camera doesn't read while the card is asking something. */
-  const holdCamera = () => camera?.pause(paying || current?.state === 'choices');
+  const holdCamera = () => camera?.pause(paying || !!closeDetails || current?.state === 'choices');
 
   // ---------------------------------------------------------------- the camera
 
@@ -459,7 +459,11 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     saveTrip();
     if (current === item) {
       if (paying) return; // don't pull the price box away while typing
-      if (before === 'checking' || before === 'waiting') ring(item);
+      if (before === 'checking' || before === 'waiting') {
+        ring(item);
+        // The buttons have only just appeared.
+        changedAt = Date.now();
+      }
       drawCard();
       holdCamera();
     }
@@ -511,6 +515,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   };
 
   function closeCard() {
+    closeDetails?.();
     current = null;
     paying = false;
     card.hidden = true;
@@ -524,13 +529,65 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     action(e);
   };
 
-  const picture = (src: string | null | undefined) => {
+  const picture = (src: string | null | undefined, onTap: (() => void) | null = null) => {
     if (!src) return h('div', { class: 'cover cover--none' }, 'No cover');
     const img = h('img', { class: 'cover', src, alt: '', referrerpolicy: 'no-referrer' });
     // With no signal the picture can't load; the words still do.
     img.addEventListener('error', () => img.replaceWith(h('div', { class: 'cover cover--none' }, 'No cover')));
+    if (onTap) img.addEventListener('click', onTap);
     return img;
   };
+
+  /** Closes the details sheet, while it is open. */
+  let closeDetails: (() => void) | null = null;
+
+  /** Everything known about the comic on the card: dates, creators, characters. Scanning waits while it's open. */
+  function showDetails(item: TripItem, copy: Comic | null) {
+    if (closeDetails) return;
+    const name = subjectName(item.subject!);
+    const { dialog, close } = openSheet(name, { swipe: true });
+    const body = h('div', {});
+    const fill = (issue: SavedIssue | null) => {
+      const s = issue?.series ?? copy?.db;
+      const years = s?.start_year ? `${s.start_year}\u2013${s.end_year ?? ''}` : '';
+      const characters = issue?.characters?.length ? issue.characters : (copy?.characters ?? []);
+      const rows: Array<[string, Node | string | null | undefined]> = [
+        ['Cover date', issue?.cover_date ?? copy?.coverDate],
+        ['Publisher', issue?.series.publisher ?? copy?.publisher],
+        ['Series', [years, s?.total_issues ? plural(s.total_issues, 'issue') : ''].filter(Boolean).join(', ')],
+        ['Variant', issue?.variant ?? copy?.variant],
+        ['Printing', issue && issue.printing > 1 ? String(issue.printing) : ''],
+        ['Genre', (issue?.genres?.length ? issue.genres : (copy?.genres ?? [])).join(', ')],
+        ...creatorLines(issue?.creators ?? []),
+        ['Characters', characters.length ? nameList(characters) : ''],
+        ['Your notes', copy?.notes],
+        ['Barcode', item.digits || issue?.upc || copy?.upc],
+      ];
+      const src = (copy && thumbUrl(copy)) || item.cover;
+      body.replaceChildren(
+        h('div', { class: 'card-top' }, picture(src), h('div', {}, h('h2', {}, name))),
+        h('div', { class: 'vrows' }, ...rows.flatMap(([k, val]) => (val ? [h('div', { class: 'vrow' }, h('span', {}, k), h('span', {}, val))] : []))),
+        item.credit
+          ? h('p', { class: 'credit' }, 'Data from ', h('a', { href: item.credit.url, target: '_blank', rel: 'noopener' }, item.credit.name), item.credit.license ? `, ${item.credit.license}` : '', '.')
+          : '',
+      );
+    };
+    fill(item.issue ?? null);
+    dialog.append(sheetHead(close), body);
+    dialog.addEventListener('close', () => {
+      closeDetails = null;
+      holdCamera();
+    });
+    closeDetails = close;
+    holdCamera();
+    dialog.showModal();
+    // A comic you own was recognized without a lookup; its creators are in the database.
+    if (!item.issue && copy?.seriesId && navigator.onLine) {
+      void savedIssue(copy.seriesId, copy.issue)
+        .then((issue) => issue && dialog.open && fill({ ...issue, cover_date: copy.coverDate || issue.cover_date, variant: copy.variant || null, upc: copy.upc || issue.upc }))
+        .catch(() => undefined);
+    }
+  }
 
   const copyLine = (c: Comic) => {
     const box = lib?.boxes.find((b) => b.id === boxIdOf(c, lib!.boxes));
@@ -564,6 +621,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const barcode = item.digits ? parseComicBarcode(item.digits.slice(0, 12), item.digits.slice(12) || null) : null;
     const title = item.subject ? subjectName(item.subject) : barcode ? describeBarcode(barcode) : item.digits;
     const own = v?.copies.find((c) => thumbUrl(c)) ?? null;
+    const details = item.subject && item.state !== 'checking' && (item.issue || v?.copies.length) ? () => showDetails(item, v?.copies[0] ?? null) : null;
     const lines: string[] = [];
     if (p) lines.push(p.paid === null ? 'No price typed in.' : `You paid ${paidPrice(p.paid)}.`, p.copyId !== null ? 'It\u2019s in your inbox.' : navigator.onLine && !unreachable ? 'Going into your inbox.' : 'Safe on this phone. It goes into your inbox once there\u2019s a signal.');
     else if (v) lines.push(...verdictLines(v));
@@ -585,7 +643,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         h(
           'div',
           { class: 'shop-about' },
-          item.state === 'checking' || item.state === 'choices' ? '' : picture(own ? thumbUrl(own) : item.cover),
+          item.state === 'checking' || item.state === 'choices' ? '' : picture(own ? thumbUrl(own) : item.cover, details),
           h(
             'div',
             {},
@@ -593,6 +651,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
             item.subject?.variant ? h('p', { class: 'muted small' }, item.subject.variant) : '',
             ...lines.map((l) => h('p', {}, l)),
             !p && v?.kind !== 'new' && v?.copies.length ? h('ul', { class: 'shop-copies' }, ...v.copies.slice(0, 6).map(copyLine)) : '',
+            details ? h('button', { class: 'linkish shop-more', type: 'button', onclick: details }, 'More details') : '',
           ),
         ),
         item.state === 'choices' && item.choices
@@ -632,7 +691,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const button = (label: string, action: (e: Event) => void, primary = false) =>
       h('button', { class: `btn${primary ? ' btn--primary' : ''}`, type: 'button', onclick: tap(action) }, label);
     if (item.bought) return h('div', { class: 'shop-buttons' }, button('Undo', () => void unbuy(item).catch(fail)), nextButton());
-    if (item.state === 'checking' && !v) return h('div', { class: 'shop-buttons' }, buyButton('Bought it'));
+    // Nothing to decide until the answer is in.
+    if (item.state === 'checking' && !v) return document.createTextNode('');
     if (item.state === 'choices') return h('div', { class: 'shop-buttons' }, buyButton('Bought it, sort it out later'));
 
     function buyButton(label: string, primary = false) {
@@ -1126,6 +1186,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   const close = () => {
     if (closed) return;
     closed = true;
+    closeDetails?.();
     stopCamera();
     clearInterval(timer);
     clearTimeout(saved);

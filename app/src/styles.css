@@ -2430,6 +2430,10 @@ button.slot.gap {
 .shop-about .shop-title {
   font: 600 24px/1.1 var(--font-display);
 }
+.shop-more {
+  min-height: 44px;
+  padding: 0;
+}
 .shop-copies {
   margin: 6px 0 0;
   padding-left: 18px;
