@@ -6,7 +6,7 @@ Inkbin catalogs a physical comic collection from barcode scans and phone photos,
 and shows it as a long box of spines, one per series, with missing issues and
 estimated values.
 
-It is a phone-first web app (installable to the home screen) backed by
+It runs at **https://app.inkbin.io**. It is a phone-first web app (installable to the home screen) backed by
 [Supabase](https://supabase.com). Every outside call (Metron, Comic Vine, the AI
 vision model) runs in Supabase edge functions, so no API key ever reaches the phone.
 

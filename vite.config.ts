@@ -15,7 +15,8 @@ function commit(): string {
   }
 }
 
-// GitHub Pages serves the site from /<repo>/; set BASE_PATH in CI.
+// Where the site is served from: "/" on app.inkbin.io, "/inkbin/" on github.io.
+// The deploy workflow sets BASE_PATH from GitHub's Pages settings.
 const base = process.env.BASE_PATH ?? '/';
 
 export default defineConfig({
