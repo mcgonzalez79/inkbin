@@ -758,9 +758,31 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         h('p', { class: 'goal-q' }, s.goal ? 'Collecting:' : 'Do you want the full run of this series?'),
         h(
           'div',
-          { class: 'seg', role: 'group', 'aria-label': 'What are you collecting?' },
-          pressed('Full run', s.goal === 'full_run', 'full_run'),
-          pressed('Just what I have', s.goal === 'just_what_i_have', 'just_what_i_have'),
+          { class: 'goal-row' },
+          h(
+            'div',
+            { class: 'seg', role: 'group', 'aria-label': 'What are you collecting?' },
+            pressed('Full run', s.goal === 'full_run', 'full_run'),
+            pressed('Just what I have', s.goal === 'just_what_i_have', 'just_what_i_have'),
+          ),
+          s.goal === 'just_what_i_have' && s.owned.length
+            ? h(
+                'button',
+                {
+                  class: 'switch',
+                  type: 'button',
+                  role: 'switch',
+                  'aria-checked': whole ? 'true' : 'false',
+                  'aria-label': 'Show the whole run',
+                  onclick: () => {
+                    setWholeRun(s.key, !whole);
+                    void draw();
+                  },
+                },
+                h('span', { class: 'switch-track', 'aria-hidden': 'true' }, h('span', { class: 'switch-knob' })),
+                h('span', { class: 'switch-label' }, 'Whole run'),
+              )
+            : '',
         ),
       );
       if (s.goal === 'full_run') {
@@ -789,23 +811,6 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
                 ? `The database says ${s.dbTotal}. Type a number only if that is wrong.`
                 : 'The database doesn\u2019t know this run\u2019s length. Type it if you know it.',
             ),
-          ),
-        );
-      }
-      if (s.goal === 'just_what_i_have' && s.owned.length) {
-        goal.push(
-          h(
-            'button',
-            {
-              class: 'btn btn--small whole-toggle',
-              type: 'button',
-              'aria-pressed': whole ? 'true' : 'false',
-              onclick: () => {
-                setWholeRun(s.key, !whole);
-                void draw();
-              },
-            },
-            whole ? 'Hide the whole run' : 'Show the whole run',
           ),
         );
       }
