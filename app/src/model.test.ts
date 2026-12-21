@@ -20,6 +20,7 @@ import {
   nextYearSource,
   NO_FILTERS,
   runMap,
+  wholeRunGaps,
   searchTokens,
   suggestGoal,
   toComic,
@@ -134,6 +135,18 @@ test('issue grid collapses long gaps', () => {
   const map = runMap(s)!;
   assert.equal(map.end, 22);
   assert.ok(map.faded);
+});
+
+test('Show the whole run lists every issue you lack, without counting them missing', () => {
+  const comics = ['2', '5'].map((n) => toComic(copy({ issue: issue(n) })));
+  const goals = new Map<string, GoalRow>([['s:7', { collecting_goal: 'just_what_i_have', issue_count_override: 8 }]]);
+  const [s] = groupSeries(comics, goals);
+  assert.equal(s.missingCount, 0);
+  assert.equal(runMap(s), null);
+  assert.deepEqual(wholeRunGaps(s), [[1, 1], [3, 4], [6, 8]]);
+  const cells = issueGrid(s, wholeRunGaps(s)).map((c) => (c.kind === 'comic' ? `#${c.comic.issue}` : `-${c.from}`));
+  assert.deepEqual(cells, ['-1', '#2', '-3', '-4', '#5', '-6', '-7', '-8']);
+  assert.equal(runMap(s, true)?.end, 8);
 });
 
 test('search matches whole numbers', () => {

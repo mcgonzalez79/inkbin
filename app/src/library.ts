@@ -451,3 +451,123 @@ export async function removeWant(id: number) {
   const { error } = await supabase!.from('wanted_comics').delete().eq('id', id);
   if (error) throw new Error(wantError(error.message));
 }
+
+// ---------------------------------------------------------------- deleting with undo (milestone 10.5)
+
+/** A delete that can still be taken back. */
+export interface Deleted {
+  /** Puts back everything the delete removed. The comics come back with new ids. */
+  undo: () => Promise<void>;
+  /** Ends the chance to undo: the owner's own photos are removed from storage. */
+  finish: () => void;
+}
+
+type Row = Record<string, unknown>;
+
+/** Deletes rows in groups of 200, saving each row first so it can be put back. */
+async function takeRows(table: string, column: string, values: Array<number | string>): Promise<Row[]> {
+  const saved: Row[] = [];
+  for (let i = 0; i < values.length; i += 200) {
+    const part = values.slice(i, i + 200);
+    const { data, error } = await supabase!.from(table).select('*').in(column, part);
+    if (error) throw new Error(`Could not read what to delete: ${error.message}`);
+    saved.push(...((data ?? []) as Row[]));
+  }
+  for (let i = 0; i < values.length; i += 200) {
+    const { error } = await supabase!.from(table).delete().in(column, values.slice(i, i + 200));
+    if (error) {
+      // Put back whatever went in an earlier group, so a failure leaves nothing half done.
+      if (i) await putBack(table, saved.filter((r) => values.slice(0, i).includes(r[column] as number | string)));
+      throw new Error(`Could not delete: ${error.message}`);
+    }
+  }
+  return saved;
+}
+
+/** Inserts saved rows again. Identity ids are made fresh; everything else is as it was. */
+async function putBack(table: string, rows: Row[], conflict?: string) {
+  if (!rows.length) return;
+  const clean = table === 'copies' || table === 'wanted_comics' ? rows.map(({ id: _id, ...rest }) => rest) : rows;
+  for (let i = 0; i < clean.length; i += 200) {
+    const part = clean.slice(i, i + 200);
+    const { error } = conflict
+      ? await supabase!.from(table).upsert(part, { onConflict: conflict, ignoreDuplicates: true })
+      : await supabase!.from(table).insert(part);
+    if (error) throw new Error(`Could not put it back: ${error.message}`);
+  }
+}
+
+const photosOf = (rows: Row[]) =>
+  rows.filter((r) => r.photo_source === 'own_photo' && typeof r.photo_path === 'string').map((r) => r.photo_path as string);
+
+/**
+ * Deletes comics, and with a series also its collecting goal and the comics of it on the wanted list.
+ * Returns how to undo it. Photos stay in storage until finish(), so Undo brings them back too.
+ */
+export async function deleteWithUndo(ids: number[], series?: Pick<Series, 'key' | 'seriesId'>): Promise<Deleted> {
+  const copies = ids.length ? await takeRows('copies', 'id', ids) : [];
+  let goal: Row[] = [];
+  let wants: Row[] = [];
+  if (series && series.key !== 'm:|') {
+    const goalTable = series.seriesId ? 'user_series' : 'user_manual_series';
+    const goalKey = series.seriesId ? 'series_id' : 'key';
+    const goalValue = series.seriesId ?? series.key.slice(2);
+    const g = await supabase!.from(goalTable).select('*').eq(goalKey, goalValue);
+    goal = (g.data ?? []) as Row[];
+    if (goal.length) await supabase!.from(goalTable).delete().eq(goalKey, goalValue);
+    const w = await supabase!.from('wanted_comics').select('*').eq('series_key', series.key);
+    wants = (w.data ?? []) as Row[];
+    if (wants.length) await supabase!.from('wanted_comics').delete().eq('series_key', series.key);
+  }
+  let done = false;
+  return {
+    undo: async () => {
+      if (done) throw new Error('It\u2019s too late to undo that.');
+      done = true;
+      await putBack('copies', copies);
+      if (goal.length && series) {
+        await putBack(series.seriesId ? 'user_series' : 'user_manual_series', goal, series.seriesId ? 'user_id,series_id' : 'user_id,key');
+      }
+      await putBack('wanted_comics', wants, 'user_id,series_key,issue,variant');
+    },
+    finish: () => {
+      if (done) return;
+      done = true;
+      const paths = photosOf(copies);
+      if (paths.length) void supabase!.storage.from('photos').remove(paths);
+    },
+  };
+}
+
+// ---------------------------------------------------------------- missing issues (milestone 10.5)
+
+const ISSUE_COLUMNS =
+  'id, series_id, issue_number, cover_date, year, variant, printing, upc, genres, characters, creators, cover_image_url, ' +
+  'cover_path, variant_art_missing, series:series (id, title, run, publisher, start_year, end_year, total_issues)';
+
+/**
+ * An issue of a database series already saved in Inkbin's shared issue table (no outside lookup).
+ * Prefers the main cover over variants. Null when it hasn't been looked up by anyone yet.
+ */
+export async function savedIssue(seriesId: number, issue: string): Promise<SavedIssue | null> {
+  const number = issue.trim().replace(/^#/, '');
+  const { data, error } = await supabase!
+    .from('issues')
+    .select(ISSUE_COLUMNS)
+    .eq('series_id', seriesId)
+    .eq('issue_number', number)
+    .order('printing')
+    .limit(10);
+  if (error || !data?.length) return null;
+  const rows = data as unknown as SavedIssue[];
+  return rows.find((r) => !r.variant) ?? rows[0];
+}
+
+/** A cover to show for a saved issue: Inkbin's stored copy (signed), else the database's link. */
+export async function issueCover(i: Pick<SavedIssue, 'cover_path' | 'cover_image_url'>): Promise<string | null> {
+  if (i.cover_path) {
+    await signPaths('covers', [i.cover_path]);
+    return signed.get(`covers/${i.cover_path}`)?.url ?? i.cover_image_url;
+  }
+  return i.cover_image_url;
+}

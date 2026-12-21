@@ -1,9 +1,11 @@
 // The read-only issue card, and the edit sheet behind its Edit button (also used for Add by hand).
 
 import { h } from './dom';
+import { showMessage, showUndo } from './undo';
 import {
   addOwnPhoto,
   deleteComic,
+  deleteWithUndo,
   linkFromComic,
   linkFromLookup,
   saveComic,
@@ -24,10 +26,11 @@ import {
   type Comic,
   type ComicFields,
   type DetailKey,
+  type Series,
 } from './model';
 
 /** Opens a bottom sheet; returns it and a close function that removes it. */
-export function openSheet(label: string): { dialog: HTMLDialogElement; close: () => void } {
+export function openSheet(label: string, opts: { swipe?: boolean } = {}): { dialog: HTMLDialogElement; close: () => void } {
   const dialog = h('dialog', { class: 'sheet sheet--tall', 'aria-label': label }) as HTMLDialogElement;
   const close = () => {
     dialog.close();
@@ -37,8 +40,89 @@ export function openSheet(label: string): { dialog: HTMLDialogElement; close: ()
     if (e.target === dialog) close();
   });
   dialog.addEventListener('close', () => dialog.remove());
+  if (opts.swipe) swipeToClose(dialog, close);
   document.body.append(dialog);
   return { dialog, close };
+}
+
+/** Dragging the sheet down from its top (while it is scrolled to the top) closes it. */
+function swipeToClose(dialog: HTMLDialogElement, close: () => void) {
+  let y0: number | null = null;
+  let dy = 0;
+  dialog.addEventListener(
+    'touchstart',
+    (e) => {
+      const t = e.target as HTMLElement;
+      y0 = dialog.scrollTop <= 0 && e.touches.length === 1 && !t.closest('input, textarea, select') ? e.touches[0].clientY : null;
+      dy = 0;
+    },
+    { passive: true },
+  );
+  dialog.addEventListener(
+    'touchmove',
+    (e) => {
+      if (y0 === null) return;
+      dy = e.touches[0].clientY - y0;
+      if (dy < 0 || dialog.scrollTop > 0) {
+        y0 = null;
+        dialog.style.transform = '';
+        return;
+      }
+      dialog.style.transform = `translateY(${dy}px)`;
+    },
+    { passive: true },
+  );
+  const end = () => {
+    if (y0 === null) return;
+    y0 = null;
+    if (dy > 90) close();
+    else dialog.style.transform = '';
+  };
+  dialog.addEventListener('touchend', end);
+  dialog.addEventListener('touchcancel', () => {
+    y0 = null;
+    dialog.style.transform = '';
+  });
+}
+
+/** The row at the top of a sheet that stays put while it scrolls: a grabber, buttons, and close. */
+export function sheetHead(close: () => void, ...buttons: Node[]): HTMLElement {
+  return h(
+    'div',
+    { class: 'sheet-head' },
+    h('span', { class: 'grabber', 'aria-hidden': 'true' }),
+    h('div', { class: 'sheet-head-buttons' }, ...buttons),
+    h('button', { class: 'btn btn--small btn--icon sheet-x', type: 'button', 'aria-label': 'Close', onclick: close }, '\u2715'),
+  );
+}
+
+/** A long list of names: the first few, then a Show all button. */
+export function nameList(names: string[], first = 8): Node {
+  const all = names.join(', ');
+  if (names.length <= first + 2) return document.createTextNode(all);
+  const span = h('span', {}, `${names.slice(0, first).join(', ')}\u2026 `);
+  span.append(
+    h(
+      'button',
+      {
+        class: 'linkish show-all',
+        type: 'button',
+        onclick: () => span.replaceChildren(all),
+      },
+      `Show all ${names.length}`,
+    ),
+  );
+  return span;
+}
+
+/** Deletes comics (and, with a series, its goal and wanted picks), then offers Undo. */
+export async function deleteAndOffer(comics: Comic[], ctx: Pick<ComicContext, 'changed'>, what: string, series?: Pick<Series, 'key' | 'seriesId'>) {
+  const deleted = await deleteWithUndo(
+    comics.map((c) => c.id),
+    series,
+  );
+  await ctx.changed();
+  showUndo(`Deleted ${what}.`, deleted, ctx.changed);
 }
 
 export const comicTitle = (c: Pick<Comic, 'series' | 'run' | 'issue'>) =>
@@ -67,38 +151,34 @@ export interface ComicContext {
 
 export async function showComic(c: Comic, ctx: ComicContext) {
   await signComics([c]);
-  const { dialog, close } = openSheet(comicTitle(c));
-  const row = (label: string, value: string, note?: string) =>
+  const { dialog, close } = openSheet(comicTitle(c), { swipe: true });
+  const row = (label: string, value: Node | string, note?: string) =>
     h('div', { class: 'vrow' }, h('span', {}, label), h('span', {}, value, note ? h('small', {}, note) : ''));
 
-  const rows: HTMLElement[] = [row('Year', c.year ? String(c.year) : '\u2013', yearNote(c))];
-  if (c.coverDate) rows.push(row('Cover date', c.coverDate));
-  const add = (label: string, value: string) => value && rows.push(row(label, value));
-  add('Publisher', c.publisher);
-  add('Variant', c.variant);
-  add('Genre', c.genres.join(', '));
-  add('Characters', c.characters.join(', '));
-  add('Condition', c.condition);
-  add('Estimated value', c.value ? money(c.value) : '');
-  add('Notes', c.notes);
+  // Where it is comes first: that's what a quick look is usually for.
+  const rows: HTMLElement[] = [];
   const boxes = ctx.boxes?.() ?? [];
   const inBox = boxes.find((b) => b.id === boxIdOf(c, boxes));
   if (inBox) {
     rows.push(
       h(
         'div',
-        { class: 'vrow' },
+        { class: 'vrow vrow--box' },
         h('span', {}, 'Box'),
         h(
           'span',
-          {},
-          h('a', { href: `#/box/${inBox.id}`, onclick: () => close() }, inBox.name),
-          inBox.location ? h('small', {}, inBox.location) : '',
+          { class: 'box-line' },
+          h(
+            'span',
+            {},
+            h('a', { href: `#/box/${inBox.id}`, onclick: () => close() }, inBox.name),
+            inBox.location ? h('small', {}, inBox.location) : '',
+          ),
           ctx.moveComic
             ? h(
                 'button',
                 {
-                  class: 'btn btn--small box-move',
+                  class: 'btn btn--small',
                   type: 'button',
                   onclick: () => {
                     close();
@@ -112,6 +192,16 @@ export async function showComic(c: Comic, ctx: ComicContext) {
       ),
     );
   }
+  rows.push(row('Year', c.year ? String(c.year) : '\u2013', yearNote(c)));
+  if (c.coverDate) rows.push(row('Cover date', c.coverDate));
+  const add = (label: string, value: string | Node) => value && rows.push(row(label, value));
+  add('Publisher', c.publisher);
+  add('Variant', c.variant);
+  add('Genre', c.genres.join(', '));
+  if (c.characters.length) add('Characters', nameList(c.characters));
+  add('Condition', c.condition);
+  add('Estimated value', c.value ? money(c.value) : '');
+  add('Notes', c.notes);
 
   const photoNote = h('p', { class: 'muted small', role: 'status' });
   const file = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true }) as HTMLInputElement;
@@ -139,7 +229,34 @@ export async function showComic(c: Comic, ctx: ComicContext) {
         : 'Stock cover'
       : '';
 
+  const del = h('button', { class: 'btn btn--small btn--danger', type: 'button' }, 'Delete') as HTMLButtonElement;
+  del.addEventListener('click', async () => {
+    del.disabled = true;
+    try {
+      close();
+      await deleteAndOffer([c], ctx, comicTitle(c));
+    } catch (e) {
+      showMessage(e instanceof Error ? e.message : 'Could not delete it.');
+    }
+  });
+
   dialog.append(
+    sheetHead(
+      close,
+      h(
+        'button',
+        {
+          class: 'btn btn--small btn--primary',
+          type: 'button',
+          onclick: () => {
+            close();
+            editComic(ctx.find(c.id) ?? c, ctx);
+          },
+        },
+        'Edit',
+      ),
+      del,
+    ),
     h(
       'div',
       { class: 'card-top' },
@@ -163,23 +280,6 @@ export async function showComic(c: Comic, ctx: ComicContext) {
       ),
     ),
     h('div', { class: 'vrows' }, ...rows),
-    h(
-      'div',
-      { class: 'row' },
-      h(
-        'button',
-        {
-          class: 'btn btn--primary',
-          type: 'button',
-          onclick: () => {
-            close();
-            editComic(ctx.find(c.id) ?? c, ctx);
-          },
-        },
-        'Edit',
-      ),
-      h('button', { class: 'btn', type: 'button', onclick: close }, 'Close'),
-    ),
   );
   dialog.showModal();
 }
@@ -231,8 +331,19 @@ export function choiceButton(image: string | null, title: string, sub: string, o
   );
 }
 
-/** Edit an existing comic, or add one by hand when c is null. With review, it is one step of the review queue. */
-export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewStep) {
+/** A database issue to start Add by hand from (I have this, on a missing issue). */
+export interface Prefill {
+  issue?: SavedIssue;
+  credit?: Credit;
+  /** Typed fields to start from, when the issue wasn't found. */
+  fields?: Partial<ComicFields>;
+}
+
+/**
+ * Edit an existing comic, or add one by hand when c is null. With review, it is one step of the review queue.
+ * With prefill, Add by hand starts already matched to that issue.
+ */
+export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewStep, prefill?: Prefill) {
   const { dialog, close } = openSheet(review ? `Review ${review.position}` : c ? `Edit ${comicTitle(c)}` : 'Add by hand');
   // A review step reports back exactly once, however the sheet closes (a button, Esc, or a tap outside).
   let outcome: ReviewOutcome | null = null;
@@ -250,7 +361,7 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
 
   const inputs = {} as Record<keyof ComicFields, HTMLInputElement | HTMLTextAreaElement>;
   const hints = {} as Record<string, HTMLElement>;
-  const start = formFields(c);
+  const start = { ...formFields(c), ...(c ? {} : (prefill?.fields ?? {})) };
   const fields = LABELS.map(([key, label, attrs]) => {
     const input = (
       key === 'notes'
@@ -466,11 +577,16 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
     }
     del.disabled = true;
     try {
+      if (!review) {
+        close();
+        await deleteAndOffer([c], ctx, comicTitle(c));
+        return;
+      }
       await deleteComic(c);
       outcome = 'deleted';
       close();
       await ctx.changed();
-      review?.done('deleted');
+      review.done('deleted');
     } catch (e) {
       message.textContent = e instanceof Error ? e.message : 'Could not delete it.';
       message.hidden = false;
@@ -510,9 +626,9 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
     },
     review
       ? h('div', { class: 'review-head' }, h('h2', {}, 'Review'), h('span', { class: 'muted' }, review.position))
-      : h('h2', {}, c ? 'Edit comic' : 'Add by hand'),
+      : h('h2', {}, c ? 'Edit comic' : prefill?.issue ? 'Add to your comics' : 'Add by hand'),
     ...why,
-    c ? '' : h('p', { class: 'muted small' }, 'Type the series and issue number. The rest is filled in from Metron or Comic Vine when they know it.'),
+    c || prefill?.issue ? '' : h('p', { class: 'muted small' }, 'Type the series and issue number. The rest is filled in from Metron or Comic Vine when they know it.'),
     h(
       'div',
       { class: 'edit-top' },
@@ -561,5 +677,9 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
   );
   dialog.append(form);
   dialog.showModal();
-  if (!c) inputs.series.focus();
+  if (!c && prefill?.issue) {
+    applyMatch(prefill.issue, prefill.credit ?? { source: 'metron', name: 'the comic database', url: '' });
+    if (!prefill.credit) showLinked(null);
+    lastLookup = [inputs.series.value, inputs.issue.value, inputs.run.value, inputs.publisher.value].join('|').toLowerCase();
+  } else if (!c) inputs.series.focus();
 }

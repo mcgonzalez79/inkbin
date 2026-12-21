@@ -22,12 +22,15 @@ import {
   wantRow,
   type Bar,
   type Want,
+  type Wanted,
 } from './tally';
 
 export interface StatsHooks {
   openComic: (c: Comic) => void;
   openSeries: (s: Series) => void;
   openYears: (list: Series[]) => void;
+  /** Looks up a comic you don't have (a gap in a full run, or a picked comic). */
+  openMissing?: (issue: string, series: Series | null, want?: Want) => void;
   /** Reloads the collection after values are saved. */
   changed: () => Promise<void>;
 }
@@ -174,7 +177,9 @@ export function wantedPage(lib: Library, hooks: StatsHooks): Array<Node | string
     h(
       'span',
       { class: 'want-chip' },
-      wantLabel(w),
+      hooks.openMissing
+        ? h('button', { class: 'want-look', type: 'button', 'aria-label': `Look up ${wantLabel(w)}`, onclick: () => hooks.openMissing!(w.issue, list.find((x) => x.key === w.seriesKey)?.series ?? null, w) }, wantLabel(w))
+        : wantLabel(w),
       h(
         'button',
         {
@@ -246,7 +251,7 @@ export function wantedPage(lib: Library, hooks: StatsHooks): Array<Node | string
             ? h('button', { class: 'linkish', type: 'button', onclick: () => hooks.openSeries(w.series!) }, w.name)
             : h('strong', {}, w.name),
           h('span', { class: 'small muted' }, plural(w.count, 'comic')),
-          w.ranges ? h('p', { class: 'missing-line' }, w.ranges, h('small', { class: 'muted' }, ' gaps in the full run')) : '',
+          w.ranges ? gapLine(w, hooks) : '',
           w.picks.length ? h('div', { class: 'want-chips' }, ...w.picks.map(pick)) : '',
         ),
       ),
@@ -499,4 +504,31 @@ export async function enterValues({ series, all = false, changed }: ValueSheetOp
   await render();
   dialog.tabIndex = -1;
   dialog.showModal();
+}
+
+/** Gaps in a full run: each issue tappable to look it up, while there are few enough to list. */
+function gapLine(w: Wanted, hooks: StatsHooks): Node {
+  const s = w.series;
+  if (!s || !hooks.openMissing || w.gapCount > 24) {
+    return h(
+      'p',
+      { class: 'missing-line' },
+      w.ranges,
+      h('small', { class: 'muted' }, s && hooks.openMissing ? ' gaps in the full run. Tap one on the series page to look it up.' : ' gaps in the full run'),
+    );
+  }
+  const numbers: number[] = [];
+  for (const [a, b] of s.missing) for (let n = a; n <= b; n++) numbers.push(n);
+  return h(
+    'div',
+    { class: 'want-chips' },
+    h('span', { class: 'small muted' }, 'Gaps in the full run:'),
+    ...numbers.map((n) =>
+      h(
+        'span',
+        { class: 'want-chip want-chip--gap' },
+        h('button', { class: 'want-look', type: 'button', 'aria-label': `Look up #${n}`, onclick: () => hooks.openMissing!(String(n), s) }, `#${n}`),
+      ),
+    ),
+  );
 }

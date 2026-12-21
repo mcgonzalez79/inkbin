@@ -973,9 +973,14 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  margin-bottom: 12px;
 }
 .result-head p {
   margin: 0;
+}
+.result-head .btn {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* Series cards and comic rows. */
@@ -2006,4 +2011,193 @@ button.slot.gap {
   background: var(--hot);
   color: var(--on-hot);
   border-color: var(--hot);
+}
+
+/* Milestone 10.5: the issue card's header, deleting with Undo, Select mode, missing issues. */
+.sheet-head {
+  position: sticky;
+  top: -20px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -20px -16px 12px;
+  padding: 16px 16px 10px;
+  background: var(--bg);
+  border-bottom: var(--border) solid var(--line);
+}
+.grabber {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 40px;
+  height: 4px;
+  margin-left: -20px;
+  border-radius: 2px;
+  background: var(--line);
+}
+.sheet-head-buttons {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+}
+.sheet-x {
+  font-size: 20px;
+  line-height: 1;
+}
+.box-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.box-line > span {
+  text-align: right;
+}
+.vrow--box {
+  align-items: center;
+  border-top: 0;
+}
+.show-all {
+  white-space: nowrap;
+}
+.undo-bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 20;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 8px 8px 8px 16px;
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 700;
+  box-shadow: 0 3px 12px rgb(0 0 0 / 0.35);
+}
+.undo-bar[role='alert'] {
+  padding-right: 16px;
+}
+.undo-bar .btn {
+  background: var(--bg);
+  color: var(--ink);
+  border-color: var(--bg);
+}
+.slot--pick .tick {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.35);
+  color: #fff;
+  font-size: 16px;
+}
+.slot--pick.picked {
+  outline: 3px solid var(--hot);
+  outline-offset: 2px;
+}
+.slot--pick.picked .tick {
+  background: var(--hot);
+  border-color: var(--hot);
+}
+.danger-fold {
+  margin-top: 28px;
+}
+.danger-fold summary {
+  color: var(--mute);
+}
+.want-look {
+  min-height: 32px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.want-chip--gap {
+  padding-right: 10px;
+  border-style: dashed;
+}
+.missing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.missing-body .card-top .cover {
+  width: 120px;
+}
+.goal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 12px;
+}
+.goal-row .seg {
+  margin-bottom: 0;
+}
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 700 15px var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.switch-track {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 26px;
+  border: var(--border) solid var(--btn-edge);
+  border-radius: 999px;
+  background: var(--card);
+  transition: background 0.15s;
+}
+.switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ink);
+  transition: transform 0.15s;
+}
+.switch[aria-checked='true'] .switch-track {
+  background: var(--hot);
+  border-color: var(--hot);
+}
+.switch[aria-checked='true'] .switch-knob {
+  transform: translateX(16px);
+  background: var(--on-hot);
+}
+.switch-label {
+  text-align: left;
+  line-height: 1.15;
+  font-size: 14px;
+}
+.switch-label span {
+  display: block;
+}
+.goal-row .seg .btn {
+  padding-left: 12px;
+  padding-right: 12px;
 }

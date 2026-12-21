@@ -3,7 +3,9 @@
 // so the phone's back gesture works: #/ for home, #/series/<key> for a series.
 
 import { boxesPage, boxPage, moveSheet, signBox, type BoxHooks } from './boxes';
-import { comicTitle, editComic, showComic, thumb, type ComicContext } from './comic';
+import { comicTitle, deleteAndOffer, editComic, showComic, thumb, type ComicContext } from './comic';
+import { showMissing, type MissingHooks } from './missing';
+import { showMessage } from './undo';
 import { h } from './dom';
 import { addWants, confirmAllReviews, loadInboxSeen, removeWant, loadLibrary, saveInboxSeen, setFeatured, setGoal, setGoals, signComics, type Library } from './library';
 import { goalSheet, startReview } from './review';
@@ -11,7 +13,7 @@ import { loadSamples, onSampleProgress, removeSamples, sampleRunning } from './s
 import { settingsOpenedFrom } from './settings';
 import { changeRun, sortIntoRuns } from './runs';
 import { duplicatesPage, enterValues, statsPage, wantedPage, type StatsHooks } from './stats';
-import { parseIssueList, unvalued, wanted, wantKey, wantLabel, wantRow, type Want } from './tally';
+import { parseIssueList, sameIssue, unvalued, wanted, wantKey, wantLabel, wantRow, type Want } from './tally';
 import { checkYears } from './years';
 import {
   filterOptions,
@@ -27,6 +29,7 @@ import {
   rangeText,
   runHint,
   runMap,
+  wholeRunGaps,
   searchTokens,
   seriesBoxes,
   seriesYears,
@@ -92,7 +95,32 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     redraw: () => void draw(),
     openComic: (c) => void showComic(c, ctx),
   };
+  const missingHooks: MissingHooks = {
+    ctx,
+    changed: () => reload(),
+    findWant: (m) => lib?.wants.find((w) => w.seriesKey === m.key && !w.variant && sameIssue(w.issue, m.issue)) ?? null,
+  };
+  /** Opens the look-up sheet for an issue you don't have, in a series you own (s) or only want. */
+  const openMissing = (issue: string, s: Series | null, w?: Want) => {
+    const n = Number(issue);
+    const key = s?.key ?? w!.seriesKey;
+    void showMissing(
+      {
+        key,
+        title: s?.title ?? w!.title,
+        run: s?.run ?? w!.run,
+        publisher: s?.publisher ?? '',
+        seriesId: s?.seriesId ?? w?.seriesId ?? null,
+        issue,
+        goal: s?.goal ?? null,
+        inFullRun: !!s && s.goal === 'full_run' && !w?.variant && s.missing.some(([a, b]) => n >= a && n <= b),
+        want: w ?? lib?.wants.find((x) => x.seriesKey === key && !x.variant && sameIssue(x.issue, issue)) ?? null,
+      },
+      missingHooks,
+    );
+  };
   const statsHooks: StatsHooks = {
+    openMissing: (issue, s, w) => openMissing(issue, s, w),
     openComic: (c) => void showComic(c, ctx),
     openSeries: (s) => openSeries(s),
     openYears: (list) => void openYears(list),
@@ -134,7 +162,30 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     goalSheet({ series: list, changed: reload, intro, latest: () => lib?.series ?? [] });
   const openYears = (list: Series[]) => checkYears({ series: list, changed: reload });
 
+  /** Just what I have series showing their whole run. Kept on this device; hidden by default. */
+  const WHOLE_KEY = 'inkbin-whole-run';
+  const wholeRuns = new Set<string>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem(WHOLE_KEY) ?? '[]') as string[];
+      } catch {
+        return [];
+      }
+    })(),
+  );
+  const setWholeRun = (key: string, on: boolean) => {
+    if (on) wholeRuns.add(key);
+    else wholeRuns.delete(key);
+    try {
+      localStorage.setItem(WHOLE_KEY, JSON.stringify([...wholeRuns]));
+    } catch {
+      // Private browsing: it lasts until the page reloads.
+    }
+  };
+
   let stopped = false;
+  /** Select mode on a series page. */
+  let sel: { key: string; ids: Set<number>; armed: boolean } | null = null;
   async function draw() {
     if (!lib || stopped) return;
     const r = route();
@@ -217,7 +268,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
             'div',
             { class: 'result-head' },
             h('p', {}, `${found.length} of ${plural(lib.comics.length, 'comic')} match, about ${money(found.reduce((s, c) => s + c.value, 0))}`),
-            h('button', { class: 'btn btn--small', type: 'button', onclick: clearSearch }, 'Clear'),
+            h('button', { class: 'btn btn--small', type: 'button', onclick: clearSearch }, 'Clear search'),
           ),
           ...(found.length ? items.map(comicRow) : [h('p', { class: 'muted' }, 'Nothing matches. Check the spelling or clear a filter.')]),
           nav,
@@ -659,6 +710,10 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   // ---------------------------------------------------------------- series page
 
   async function seriesPage(s: Series): Promise<Array<Node | string>> {
+    // Show the whole run: a Just what I have series can still show the issues it doesn't have.
+    const whole = s.goal === 'just_what_i_have' && wholeRuns.has(s.key);
+    if (sel && sel.key !== s.key) sel = null;
+    if (sel) for (const id of [...sel.ids]) if (!s.comics.some((c) => c.id === id)) sel.ids.delete(id);
     await signComics(s.comics);
     const goalNote = h('p', { class: 'error', role: 'alert' });
     goalNote.hidden = true;
@@ -703,9 +758,30 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         h('p', { class: 'goal-q' }, s.goal ? 'Collecting:' : 'Do you want the full run of this series?'),
         h(
           'div',
-          { class: 'seg', role: 'group', 'aria-label': 'What are you collecting?' },
-          pressed('Full run', s.goal === 'full_run', 'full_run'),
-          pressed('Just what I have', s.goal === 'just_what_i_have', 'just_what_i_have'),
+          { class: 'goal-row' },
+          h(
+            'div',
+            { class: 'seg', role: 'group', 'aria-label': 'What are you collecting?' },
+            pressed('Full run', s.goal === 'full_run', 'full_run'),
+            pressed('Just what I have', s.goal === 'just_what_i_have', 'just_what_i_have'),
+          ),
+          s.goal === 'just_what_i_have' && s.owned.length
+            ? h(
+                'button',
+                {
+                  class: 'switch',
+                  type: 'button',
+                  role: 'switch',
+                  'aria-checked': whole ? 'true' : 'false',
+                  onclick: () => {
+                    setWholeRun(s.key, !whole);
+                    void draw();
+                  },
+                },
+                h('span', { class: 'switch-track', 'aria-hidden': 'true' }, h('span', { class: 'switch-knob' })),
+                h('span', { class: 'switch-label' }, h('span', {}, 'Show '), h('span', {}, 'full run')),
+              )
+            : '',
         ),
       );
       if (s.goal === 'full_run') {
@@ -752,7 +828,11 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
               : `No gaps between #${s.owned[0]} and #${hi}.`
             : '';
     const note =
-      s.goal === 'full_run' && !s.total && hi
+      whole && !s.total && hi
+        ? `The length of the run isn\u2019t known, so the run is shown up to your highest, #${hi}.`
+        : whole
+          ? 'The empty slots are issues you don\u2019t have. They aren\u2019t counted as missing. Tap one to look it up.'
+      : s.goal === 'full_run' && !s.total && hi
         ? `The length of the run isn\u2019t known, so issues are only counted up to your highest, #${hi}.`
         : s.goal || s.key === 'm:|'
           ? ''
@@ -786,10 +866,135 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       missingLine ? h('p', { class: 'missing-line' }, missingLine) : '',
       (s.goal === 'full_run' && s.missingCount) || seriesWants(s).length ? h('p', { class: 'small' }, h('a', { href: '#/wanted' }, 'See the whole wanted list \u2192')) : '',
       wantedHere(s),
-      runMapView(s),
+      runMapView(s, whole),
       note ? h('p', { class: 'muted small' }, note) : '',
-      h('div', { class: 'grid' }, ...issueGrid(s).map((cell) => (cell.kind === 'comic' ? coverCell(cell.comic) : gapCell(cell.from, cell.to, s)))),
+      selectBar(s),
+      h(
+        'div',
+        { class: 'grid' },
+        ...issueGrid(s, whole ? wholeRunGaps(s) : s.missing)
+          .filter((cell) => !sel || cell.kind === 'comic')
+          .map((cell) => (cell.kind === 'comic' ? coverCell(cell.comic) : gapCell(cell.from, cell.to, s))),
+      ),
+      deleteSeriesFold(s),
     ];
+  }
+
+  /** Select mode on a series page: tick comics to delete or move several at once. */
+  function selectBar(s: Series): Node | string {
+    const pick = sel;
+    if (!pick) return '';
+    const chosen = s.comics.filter((c) => pick.ids.has(c.id));
+    const n = chosen.length;
+    const all = n === s.comics.length;
+    const what = n === 1 ? comicTitle(chosen[0]) : plural(n, 'comic');
+    return h(
+      'div',
+      { class: 'pick-bar' },
+      h(
+        'button',
+        {
+          class: 'btn btn--small btn--danger',
+          type: 'button',
+          disabled: !n,
+          onclick: async (e: Event) => {
+            const btn = e.currentTarget as HTMLButtonElement;
+            if (!pick.armed) {
+              pick.armed = true;
+              btn.textContent = `Tap again to delete ${plural(n, 'comic')}`;
+              return;
+            }
+            btn.disabled = true;
+            sel = null;
+            try {
+              await deleteAndOffer(chosen, ctx, what);
+            } catch (err) {
+              showMessage(err instanceof Error ? err.message : 'Could not delete them.');
+              void draw();
+            }
+          },
+        },
+        n ? `Delete ${plural(n, 'comic')}` : 'Tick comics',
+      ),
+      lib && lib.boxes.length > 1
+        ? h(
+            'button',
+            {
+              class: 'btn btn--small',
+              type: 'button',
+              disabled: !n,
+              onclick: () =>
+                moveSheet({
+                  comics: chosen,
+                  boxes: lib!.boxes,
+                  hooks: boxHooks,
+                  what: n === 1 ? undefined : plural(n, 'comic'),
+                  done: () => {
+                    sel = null;
+                  },
+                }),
+            },
+            'Move\u2026',
+          )
+        : '',
+      h(
+        'button',
+        {
+          class: 'btn btn--small',
+          type: 'button',
+          onclick: () => {
+            pick.ids = all ? new Set() : new Set(s.comics.map((c) => c.id));
+            pick.armed = false;
+            void draw();
+          },
+        },
+        all ? 'Untick all' : 'Tick all',
+      ),
+      h(
+        'button',
+        {
+          class: 'btn btn--small',
+          type: 'button',
+          onclick: () => {
+            sel = null;
+            void draw();
+          },
+        },
+        'Done',
+      ),
+    );
+  }
+
+  /** Delete series, folded away at the end of the page. */
+  function deleteSeriesFold(s: Series): Node | string {
+    if (sel || !s.comics.length) return '';
+    const goes = [plural(s.comics.length, 'comic')];
+    if (s.goal || s.featured) goes.push('its collecting goal');
+    if (seriesWants(s).length) goes.push('its comics on your wanted list');
+    const text = goes.length > 1 ? `${goes.slice(0, -1).join(', ')} and ${goes[goes.length - 1]}` : goes[0];
+    return h(
+      'details',
+      { class: 'more danger-fold' },
+      h('summary', {}, 'Delete this series'),
+      h('p', { class: 'small' }, `Deletes ${text}. You can undo it for a few seconds afterwards.`),
+      h(
+        'button',
+        {
+          class: 'btn btn--danger',
+          type: 'button',
+          onclick: async (e: Event) => {
+            (e.currentTarget as HTMLButtonElement).disabled = true;
+            location.hash = '#/';
+            try {
+              await deleteAndOffer(s.comics, ctx, s.name, s);
+            } catch (err) {
+              showMessage(err instanceof Error ? err.message : 'Could not delete the series.');
+            }
+          },
+        },
+        s.comics.length === 1 ? 'Delete series and its comic' : `Delete series and its ${s.comics.length} comics`,
+      ),
+    );
   }
 
   /** Which boxes the series is in, with a button to move all of it into one box. */
@@ -851,6 +1056,22 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         h('button', { class: 'btn btn--small', type: 'button', onclick: () => void openYears([s]) }, `Check ${plural(s.yearsToCheck, 'year')}`),
       );
     }
+    if (s.comics.length && !sel) {
+      buttons.push(
+        h(
+          'button',
+          {
+            class: 'btn btn--small',
+            type: 'button',
+            onclick: () => {
+              sel = { key: s.key, ids: new Set(), armed: false };
+              void draw();
+            },
+          },
+          'Select',
+        ),
+      );
+    }
     if (!buttons.length) return '';
     return h(
       'div',
@@ -867,8 +1088,8 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     if (now && now.key !== s.key) openSeries(now);
   }
 
-  function runMapView(s: Series) {
-    const map = runMap(s);
+  function runMapView(s: Series, whole = false) {
+    const map = runMap(s, whole);
     if (!map) return '';
     const cells: Node[] = [];
     for (let r = 1; r <= map.end; r += 10) {
@@ -901,12 +1122,39 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         h('span', {}, h('b', {}), 'Owned'),
         h('span', {}, h('b', { class: 'm' }), map.faded ? 'Not owned yet' : 'Missing'),
       ),
-      map.faded ? h('p', { class: 'muted small' }, 'Choose \u201cFull run\u201d above to count the faded squares as missing.') : '',
+      map.faded && !whole ? h('p', { class: 'muted small' }, 'Choose \u201cFull run\u201d above to count the faded squares as missing.') : '',
     );
   }
 
   function coverCell(c: Comic) {
     const cap = [c.year, c.variant, c.value ? money(c.value) : ''].filter(Boolean).join(', ');
+    const pick = sel;
+    if (pick) {
+      const on = pick.ids.has(c.id);
+      return h(
+        'div',
+        { class: 'cell' },
+        h(
+          'button',
+          {
+            class: `slot slot--pick${on ? ' picked' : ''}`,
+            type: 'button',
+            'aria-pressed': on ? 'true' : 'false',
+            'aria-label': `Tick ${comicTitle(c)}`,
+            onclick: () => {
+              if (on) pick.ids.delete(c.id);
+              else pick.ids.add(c.id);
+              pick.armed = false;
+              void draw();
+            },
+          },
+          thumb(c, 'slot-img'),
+          h('span', {}, `#${c.issue || '?'}`),
+          h('b', { class: 'tick', 'aria-hidden': 'true' }, on ? '\u2713' : ''),
+        ),
+        h('div', { class: 'cap' }, cap),
+      );
+    }
     return h(
       'div',
       { class: 'cell' },
@@ -922,8 +1170,8 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
 
   function gapCell(a: number, b: number, s: Series) {
     const label = a === b ? `#${a}` : `#${a}\u2013${b}`;
-    // Gaps in a full run are on the wanted list already; elsewhere a single gap can be picked.
-    if (s.goal === 'full_run' || a !== b || s.key === 'm:|') {
+    // A long run of gaps is one cell; the unidentified pile has no series to look up.
+    if (a !== b || s.key === 'm:|' || !s.title) {
       return h(
         'div',
         { class: 'cell' },
@@ -932,6 +1180,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       );
     }
     const want = seriesWants(s).find((w) => w.issue === String(a) && !w.variant);
+    const wantedNow = s.goal === 'full_run' || !!want;
     return h(
       'div',
       { class: 'cell' },
@@ -940,22 +1189,12 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         {
           class: `slot gap${want ? ' gap--wanted' : ''}`,
           type: 'button',
-          'aria-pressed': want ? 'true' : 'false',
-          'aria-label': want ? `${label} is on your wanted list. Take it off` : `${label} is missing. Add it to your wanted list`,
-          onclick: async (e: Event) => {
-            (e.currentTarget as HTMLButtonElement).disabled = true;
-            try {
-              if (want) await removeWant(want.id);
-              else await addWants([wantRow({ key: s.key, title: s.title, run: s.run, seriesId: s.seriesId }, String(a))]);
-              await reload();
-            } catch (err) {
-              alertLine(err);
-            }
-          },
+          'aria-label': `${label} is missing${wantedNow ? ' and on your wanted list' : ''}. Look it up`,
+          onclick: () => openMissing(String(a), s, want),
         },
         label,
       ),
-      h('div', { class: 'cap' }, want ? '\u2605 wanted' : 'tap to want'),
+      h('div', { class: 'cap' }, want ? '\u2605 wanted' : s.goal === 'full_run' ? 'wanted' : 'tap to look up'),
     );
   }
 
@@ -1005,7 +1244,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
               h(
                 'span',
                 { class: 'want-chip' },
-                wantLabel(w),
+                h('button', { class: 'want-look', type: 'button', 'aria-label': `Look up ${wantLabel(w)}`, onclick: () => openMissing(w.issue, s, w) }, wantLabel(w)),
                 h(
                   'button',
                   {
@@ -1047,6 +1286,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     if (!root.isConnected) return window.removeEventListener('hashchange', onHash);
     if (location.hash === '#/settings') settingsOpenedFrom(lastHash);
     lastHash = location.hash;
+    sel = null;
     void draw();
   };
   window.addEventListener('hashchange', onHash);
