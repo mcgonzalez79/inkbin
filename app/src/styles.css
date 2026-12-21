@@ -2142,7 +2142,7 @@ button.slot.gap {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 8px 10px;
   margin-bottom: 12px;
 }
 .goal-row .seg {
@@ -2150,22 +2150,21 @@ button.slot.gap {
 }
 .switch {
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 8px;
   min-height: 44px;
   padding: 0;
   border: 0;
   background: none;
   color: var(--ink);
-  font: 700 13px var(--font-body);
+  font: 700 15px var(--font-body);
   white-space: nowrap;
   cursor: pointer;
 }
 .switch-track {
   position: relative;
   flex: none;
-  width: 46px;
+  width: 42px;
   height: 26px;
   border: var(--border) solid var(--btn-edge);
   border-radius: 999px;
@@ -2187,6 +2186,18 @@ button.slot.gap {
   border-color: var(--hot);
 }
 .switch[aria-checked='true'] .switch-knob {
-  transform: translateX(20px);
+  transform: translateX(16px);
   background: var(--on-hot);
+}
+.switch-label {
+  text-align: left;
+  line-height: 1.15;
+  font-size: 14px;
+}
+.switch-label span {
+  display: block;
+}
+.goal-row .seg .btn {
+  padding-left: 12px;
+  padding-right: 12px;
 }

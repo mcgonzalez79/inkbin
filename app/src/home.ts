@@ -773,14 +773,13 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
                   type: 'button',
                   role: 'switch',
                   'aria-checked': whole ? 'true' : 'false',
-                  'aria-label': 'Show the whole run',
                   onclick: () => {
                     setWholeRun(s.key, !whole);
                     void draw();
                   },
                 },
                 h('span', { class: 'switch-track', 'aria-hidden': 'true' }, h('span', { class: 'switch-knob' })),
-                h('span', { class: 'switch-label' }, 'Whole run'),
+                h('span', { class: 'switch-label' }, h('span', {}, 'Show '), h('span', {}, 'full run')),
               )
             : '',
         ),
