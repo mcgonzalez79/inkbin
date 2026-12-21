@@ -2287,6 +2287,20 @@ button.slot.gap {
   color: var(--ink);
   font: 18px var(--font-body);
 }
+/* The ways to check a comic. One button for now; more sit side by side when there's room. */
+.shop-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.shop-ways .btn {
+  gap: 12px;
+}
+.shop-scan-buttons {
+  display: flex;
+  gap: 8px;
+}
 .shop-scan-top {
   position: absolute;
   top: 0;
@@ -2324,7 +2338,7 @@ button.slot.gap {
 
 .shop-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   padding-bottom: env(safe-area-inset-bottom);
   border-top: var(--border) solid var(--edge);
   background: var(--card);

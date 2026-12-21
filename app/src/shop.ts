@@ -1,5 +1,7 @@
-// Shop mode: standing at a back-issue bin, "should I buy this?". Scan a comic (or pick its series
-// and type the number) and one big card says want it, have it already, or not in the collection.
+// Shop mode: standing at a back-issue bin, "should I buy this?". It opens on a page that offers each
+// way to check a comic: scan its barcode, or pick its series and type the number. The camera only
+// turns on when asked for. A new way (a photo of the cover) gets its own button there, and hands
+// what it found to showCard like the others. Either way one big card says want it, have it already, or not in the collection.
 // Everything you own or want is answered from the phone, with no signal (see trip.ts, verdict.ts).
 
 import { describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode';
@@ -46,6 +48,7 @@ import {
   type Verdict,
 } from './verdict';
 
+/** 'type' is the start page (and the number pad); 'scan' is the camera. Both belong to the Check tab. */
 type Tab = 'scan' | 'type' | 'list' | 'trip';
 
 /** A lookup that takes longer than this counts as no signal: shop Wi-Fi often connects and then hangs. */
@@ -58,6 +61,13 @@ export function bagIcon(): Element {
   span.innerHTML =
     '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
     '<path d="M5 8h14l-1 12.5H6L5 8z"/><path d="M8.5 11V6.5a3.5 3.5 0 0 1 7 0V11"/></svg>';
+  return span;
+}
+
+/** A barcode, for the button that turns the camera on. */
+function barcodeIcon(): Element {
+  const span = h('span', { class: 'bag', 'aria-hidden': 'true' });
+  span.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M2 5h2v14H2zM6 5h1v14H6zM9 5h3v14H9zM14 5h1v14h-1zM17 5h2v14h-2zM21 5h1v14h-1z"/></svg>';
   return span;
 }
 
@@ -93,7 +103,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   warmUpDecoder();
   const sound = beeper();
   let closed = false;
-  let tab: Tab = 'scan';
+  let tab: Tab = 'type';
   let lib: Library | null = null;
   /** The last try to reach the account failed, whatever the phone says about its connection. */
   let unreachable = false;
@@ -139,14 +149,13 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   const drawTabs = () => {
     const n = currentTrip().items.filter((i) => i.bought).length;
     const names: Array<[Tab, string]> = [
-      ['scan', 'Scan'],
-      ['type', 'No barcode'],
+      ['type', 'Check'],
       ['list', 'List'],
       ['trip', n ? `Trip (${n})` : 'Trip'],
     ];
     tabs.replaceChildren(
       ...names.map(([t, label]) =>
-        h('button', { type: 'button', class: 'shop-tab', onclick: () => open(t), ...(t === tab ? { 'aria-current': 'page' } : {}) }, label),
+        h('button', { type: 'button', class: 'shop-tab', onclick: () => pickTab(t), ...(t === tab || (t === 'type' && tab === 'scan') ? { 'aria-current': 'page' } : {}) }, label),
       ),
     );
   };
@@ -154,7 +163,20 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   const open = (t: Tab) => {
     if (t !== tab) closeCard();
     tab = t;
+    if (t === 'scan') cameraError = '';
+    else stopCamera();
     draw();
+    if (t === 'scan') void startCamera();
+  };
+
+  /** Tapping Check while already checking goes back to its start page. */
+  const pickTab = (t: Tab) => {
+    if (t === 'type' && (tab === 'type' || tab === 'scan')) {
+      closeCard();
+      typed = blank();
+    }
+    open(t);
+    if (t === 'type') pane.scrollTop = 0;
   };
 
   const draw = () => {
@@ -169,10 +191,10 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     holdCamera();
   };
 
-  /** The camera only reads on the Scan tab, and not while the card is asking something. */
-  const holdCamera = () => camera?.pause(tab !== 'scan' || paying || current?.state === 'choices');
+  /** The camera doesn't read while the card is asking something. */
+  const holdCamera = () => camera?.pause(paying || current?.state === 'choices');
 
-  // ---------------------------------------------------------------- Scan
+  // ---------------------------------------------------------------- the camera
 
   let opening = false;
   let cameraError = '';
@@ -192,9 +214,10 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
           if (tab === 'scan') draw();
         },
       });
-      if (closed) return c.stop();
+      // Left the camera view while it was starting.
+      if (closed || tab !== 'scan') return c.stop();
       camera = c;
-      if (tab === 'scan') draw();
+      draw();
       c.start();
       holdCamera();
     } catch (e) {
@@ -206,6 +229,11 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     }
   };
 
+  function stopCamera() {
+    camera?.stop();
+    camera = null;
+  }
+
   function drawScan() {
     if (camera) {
       // Already showing: leave the video alone, so it doesn't blink.
@@ -213,7 +241,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       pane.replaceChildren(
         camera.video,
         h('div', { class: 'scanner-guide', 'aria-hidden': 'true' }),
-        h('div', { class: 'shop-scan-top' }, camera.status, camera.addOnEntry, camera.torch),
+        h('div', { class: 'shop-scan-top' }, camera.status, camera.addOnEntry, h('div', { class: 'shop-scan-buttons' }, camera.torch, closeCamera())),
       );
       void camera.video.play().catch(() => undefined);
       return;
@@ -229,19 +257,17 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
               {
                 class: 'btn btn--primary',
                 type: 'button',
-                onclick: () => {
-                  cameraError = '';
-                  draw();
-                  void startCamera();
-                },
+                onclick: () => open('scan'),
               },
               'Turn the camera on',
             )
           : '',
-        cameraError ? h('p', {}, 'You can still use No barcode and List below.') : '',
+        closeCamera(cameraError ? 'Find the series instead' : 'Cancel'),
       ),
     );
   }
+
+  const closeCamera = (label = 'Close camera') => h('button', { class: 'btn', type: 'button', onclick: () => pickTab('type') }, label);
 
   /** Same comic, not bought yet: carry on with it instead of listing it twice. */
   const remember = (item: TripItem): TripItem => {
@@ -678,7 +704,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     if (current === item) drawCard();
   }
 
-  // ---------------------------------------------------------------- No barcode: series, then number
+  // ---------------------------------------------------------------- the start page: scan, or series then number
 
   interface Typed {
     query: string;
@@ -715,6 +741,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   function drawType() {
     if (typed.series) return drawPad(typed.series);
     const list = pickList(shopLib());
+    const typing = !!pane.querySelector('input[type=search]:focus');
     const input = h('input', { type: 'search', placeholder: 'Find the series', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', 'aria-label': 'Find the series' }) as HTMLInputElement;
     input.value = typed.query;
     const results = h('div', { class: 'shop-series' });
@@ -741,11 +768,20 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       h(
         'div',
         { class: 'shop-page' },
-        typed.digits ? h('p', {}, 'Pick the series this barcode belongs to.') : h('p', { class: 'muted' }, 'For comics without a barcode: pick the series, then type the number.'),
+        typed.digits
+          ? h('p', {}, 'Pick the series this barcode belongs to.')
+          : h(
+              'div',
+              { class: 'shop-ways' },
+              h('button', { class: 'btn btn--primary btn--big', type: 'button', onclick: () => open('scan') }, barcodeIcon(), 'Scan a barcode'),
+            ),
+        typed.digits ? '' : h('h3', { class: 'shop-publisher' }, 'Or find the series'),
         input,
         results,
       ),
     );
+    // Redrawn because the collection arrived while someone was typing.
+    if (typing) input.focus();
   }
 
   function drawPad(s: PickSeries) {
@@ -974,9 +1010,11 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   let loading: Promise<void> | null = null;
   function refresh(): Promise<void> {
     loading ??= (async () => {
+      let first = false;
       try {
         const fresh = await loadLibrary();
         if (closed) return;
+        first = !lib;
         lib = fresh;
         unreachable = false;
         saveCollection(hooks.userId, fresh);
@@ -991,7 +1029,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       if (current && !paying) drawCard();
       if (tab === 'list' || tab === 'trip') draw();
       // Don't redraw a page someone is typing on.
-      else if (tab === 'type' && !typed.series && !typed.query) draw();
+      else if (tab === 'type' && !typed.series && (first || !typed.query)) draw();
     })();
     return loading;
   }
@@ -1026,8 +1064,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   const close = () => {
     if (closed) return;
     closed = true;
-    camera?.stop();
-    camera = null;
+    stopCamera();
     clearInterval(timer);
     clearTimeout(saved);
     window.removeEventListener('online', onOnline);
@@ -1038,11 +1075,10 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   root.replaceChildren(screen);
   draw();
-  void startCamera();
   void savedCollection(hooks.userId).then((s) => {
     if (s && !lib && !closed) {
       lib = s.lib;
-      if (tab !== 'scan') draw();
+      if (tab !== 'scan' && !(tab === 'type' && typed.series)) draw();
     }
     void refresh().then(retryWaiting);
   });

@@ -362,9 +362,10 @@ works, and a price typed there is kept in the comic's notes instead.
 **Shop** on the home screen (or a long press on the app's icon on Android) answers
 "should I buy this?" without adding anything:
 
-- **Scan** a barcode: green *You want this* (on the wanted list, or a gap in a full run),
+- **Check** is the start page. Tap **Scan a barcode** to turn the camera on, or find the series
+  and type the number. The camera never opens by itself, and leaving that view turns it off.
+- The answer: green *You want this* (on the wanted list, or a gap in a full run),
   yellow *You already have it* (which box, condition, value) or gray *Not in your collection*.
-- **No barcode**: pick the series, then type the number.
 - **List**: everything wanted, by publisher, series and number.
 - **Trip**: what was bought and looked at, until **Finish trip**.
 
