@@ -15,7 +15,10 @@ async function call(body: Record<string, unknown>): Promise<ResetAnswer> {
     } catch {
       /* not JSON */
     }
-    return { ok: false, message: `The sample comics couldn\u2019t be loaded: ${error.message}.` };
+    return {
+      ok: false,
+      message: `The sample comics couldn\u2019t be loaded: ${error.message}. If the demo-reset function isn\u2019t deployed yet, run Deploy edge functions in GitHub Actions (docs/SETUP.md, section 10).`,
+    };
   }
   return data as ResetAnswer;
 }
