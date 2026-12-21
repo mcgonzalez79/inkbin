@@ -2000,3 +2000,10 @@ button.slot.gap {
 .sample-offer h2 {
   margin-bottom: 4px;
 }
+
+/* The header button for the section you are in is filled, like a primary button. */
+.header-links .btn[aria-current='page'] {
+  background: var(--hot);
+  color: var(--on-hot);
+  border-color: var(--hot);
+}

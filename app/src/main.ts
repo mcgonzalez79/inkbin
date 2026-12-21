@@ -33,9 +33,22 @@ function lockup(size: 'large' | 'small') {
   );
 }
 
+/** Which header button's section the page is in, so that button can be colored. */
+function headerSection(hash: string): 'stats' | 'boxes' | 'settings' | null {
+  if (hash === '#/settings') return 'settings';
+  if (hash === '#/stats' || hash === '#/duplicates') return 'stats';
+  if (hash === '#/boxes' || /^#\/box\/\d+$/.test(hash)) return 'boxes';
+  return null;
+}
+
+/** aria-current on the button for the section we are in (styled in CSS). */
+function current_(section: 'stats' | 'boxes' | 'settings') {
+  return headerSection(location.hash) === section ? { 'aria-current': 'page' } : {};
+}
+
 /** Settings as a gear, so Stats, Boxes and Settings fit on one line. */
 function settingsButton() {
-  const a = h('a', { class: 'btn btn--small btn--icon', href: '#/settings', 'aria-label': 'Settings', title: 'Settings' });
+  const a = h('a', { class: 'btn btn--small btn--icon', href: '#/settings', 'aria-label': 'Settings', title: 'Settings', ...current_('settings') });
   a.innerHTML =
     '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
     '<circle cx="12" cy="12" r="3"/>' +
@@ -274,8 +287,8 @@ async function home(session: Session, next?: HomeAction) {
             h(
               'div',
               { class: 'header-links' },
-              h('a', { class: 'btn btn--small', href: '#/stats' }, 'Stats'),
-              h('a', { class: 'btn btn--small', href: '#/boxes' }, 'Boxes'),
+              h('a', { class: 'btn btn--small', href: '#/stats', ...current_('stats') }, 'Stats'),
+              h('a', { class: 'btn btn--small', href: '#/boxes', ...current_('boxes') }, 'Boxes'),
               settingsButton(),
             ),
           ),
