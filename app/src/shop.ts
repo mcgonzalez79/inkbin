@@ -140,12 +140,18 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   const offline = h('span', { class: 'shop-offline', role: 'status' }, 'No signal');
   offline.hidden = true;
-  /** The slim bar over the camera and the number pad, which need the room. Other pages have the app's header. */
+  /** The slim bar over the number pad, which needs the room. Other pages have the app's header, and the camera its own buttons. */
   const top = h('header', { class: 'shop-top' });
   const pane = h('div', { class: 'shop-pane' });
   const card = h('section', { class: 'shop-card', 'aria-live': 'polite' });
   card.hidden = true;
   const screen = h('div', { class: 'shop' }, top, h('div', { class: 'shop-main' }, pane, card));
+  // The camera's hints sit just above the card, whatever its height.
+  const cardSize = new ResizeObserver(() => {
+    screen.style.setProperty('--card-height', `${card.offsetHeight}px`);
+    screen.classList.toggle('shop--card', !card.hidden);
+  });
+  cardSize.observe(card);
   // iPhones only allow sound after a tap.
   screen.addEventListener('pointerdown', () => sound.unlock());
 
@@ -193,11 +199,11 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   const draw = () => {
     if (closed) return;
     offline.hidden = navigator.onLine && !unreachable;
-    const slim = tab === 'scan' || tab === 'type';
+    const slim = tab === 'type';
     top.hidden = !slim;
     if (slim) {
       top.replaceChildren(
-        h('h2', {}, tab === 'scan' ? 'Scan a comic' : 'Type it in'),
+        h('h2', {}, 'Type it in'),
         offline,
         h('button', { class: 'btn btn--small', type: 'button', onclick: toStart }, 'Done'),
       );
@@ -327,37 +333,39 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     camera = null;
   }
 
+  const scanCount = h('span', { class: 'scanner-count' });
+  const drawCount = () => (scanCount.textContent = `${currentTrip().items.length} checked`);
+
+  /** Laid out like the Add comics camera: count, Light and Done on top, what to do at the bottom. */
   function drawScan() {
-    if (camera) {
-      // Already showing: leave the video alone, so it doesn't blink.
-      if (camera.video.isConnected) return;
-      pane.replaceChildren(
-        camera.video,
-        h('div', { class: 'scanner-guide', 'aria-hidden': 'true' }),
-        h('div', { class: 'shop-scan-top' }, camera.status, camera.addOnEntry, camera.torch),
-      );
-      void camera.video.play().catch(() => undefined);
-      return;
-    }
+    drawCount();
+    // Already showing: leave the video alone, so it doesn't blink.
+    if (camera?.video.isConnected) return;
+    const button = (label: string, action: () => void, primary = false) =>
+      h('button', { class: `btn${primary ? ' btn--primary' : ''}`, type: 'button', onclick: action }, label);
     pane.replaceChildren(
       h(
         'div',
-        { class: 'shop-message' },
-        cameraError ? h('p', { role: 'alert' }, cameraError) : h('p', {}, 'Starting the camera\u2026'),
-        cameraError
-          ? h(
-              'button',
-              {
-                class: 'btn btn--primary',
-                type: 'button',
-                onclick: () => open('scan'),
-              },
-              'Turn the camera on',
-            )
-          : '',
-        cameraError ? h('button', { class: 'btn', type: 'button', onclick: typeIt }, 'Type it in instead') : '',
+        { class: 'scanner' },
+        ...(camera ? [camera.video, h('div', { class: 'scanner-guide', 'aria-hidden': 'true' })] : []),
+        h(
+          'div',
+          { class: 'scanner-top' },
+          h('div', { class: 'shop-scan-left' }, scanCount, offline),
+          h('div', { class: 'scanner-top-buttons' }, camera?.torch, button('Done', toStart, true)),
+        ),
+        camera
+          ? ''
+          : h(
+              'div',
+              { class: 'shop-message' },
+              cameraError ? h('p', { role: 'alert' }, cameraError) : h('p', {}, 'Starting the camera\u2026'),
+              cameraError ? button('Turn the camera on', () => open('scan'), true) : '',
+            ),
+        h('div', { class: 'scanner-bottom' }, camera?.status, camera?.addOnEntry, h('div', { class: 'scanner-buttons' }, button('Type it in', typeIt))),
       ),
     );
+    if (camera) void camera.video.play().catch(() => undefined);
   }
 
   /** Same comic, not bought yet: carry on with it instead of listing it twice. */
@@ -373,6 +381,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     );
     trip.items.unshift(item);
     saveTrip();
+    drawCount();
     return item;
   };
 
@@ -921,7 +930,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         { class: 'shop-page' },
         typed.digits
           ? h('p', {}, 'Pick the series this barcode belongs to.')
-          : h('p', { class: 'muted' }, 'Pick the series, then type the number.'),
+          : h('p', { class: 'muted' }, 'Type any series, or tap one of yours. Then type the number.'),
         input,
         results,
       ),
@@ -1191,6 +1200,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     if (closed) return;
     closed = true;
     closeDetails?.();
+    cardSize.disconnect();
     stopCamera();
     clearInterval(timer);
     clearTimeout(saved);

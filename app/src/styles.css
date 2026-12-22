@@ -2283,13 +2283,28 @@ button.slot.gap {
   inset: 0;
   overflow: auto;
 }
+/* The camera looks like the Add comics one, inside Shop mode so the card can cover its lower part. */
 .shop-pane--scan {
   overflow: hidden;
-  background: #000;
-  color: #fff;
 }
-.shop-pane--scan .scanner-guide {
+.shop-pane--scan .scanner {
+  position: absolute;
+  z-index: auto;
+}
+.shop-scan-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.shop--card .shop-pane--scan .scanner-guide {
   top: 16%;
+}
+.shop--card .shop-pane--scan .scanner-bottom {
+  bottom: var(--card-height, 0);
+  padding-bottom: 12px;
+}
+.shop--card .shop-pane--scan .scanner-buttons {
+  display: none;
 }
 .shop-page {
   max-width: 760px;
@@ -2322,31 +2337,6 @@ button.slot.gap {
 }
 .shop-ways .btn:not(.btn--primary) {
   border-width: 2px;
-}
-.shop-scan-top {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 12px 16px 24px;
-  background: linear-gradient(rgb(0 0 0 / 0.65), transparent);
-}
-.shop-pane--scan .btn:not(.btn--primary) {
-  background: rgb(30 36 49 / 0.85);
-  color: #fff;
-  border-color: #fff;
-}
-.shop-pane--scan .addon-entry {
-  flex-wrap: wrap;
-  justify-content: center;
-}
-.shop-pane--scan .addon-entry input {
-  background: #fff;
-  color: #1b2230;
-  border-color: #fff;
 }
 .shop-message {
   display: grid;

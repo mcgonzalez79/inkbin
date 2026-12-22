@@ -162,7 +162,7 @@ function addSheet(go: Record<'scan' | 'photo' | 'type' | 'hand', () => void>) {
   dialog.append(
     h('h2', { id: 'add-heading' }, 'Add comics'),
     option('Scan barcodes', 'Slide comics past the camera, one after another', go.scan),
-    option('Barcode photo', 'One photo of 6 to 8 comics laid flat', go.photo),
+    option('Barcode photo', 'One photo of up to 8 comics laid flat', go.photo),
     option('Comic lookup', 'Search by title and issue, then tap the cover', go.type),
     option('Add by hand', 'Type the details; the rest is filled in from the database', go.hand),
     h('button', { class: 'btn btn--block', type: 'button', onclick: close }, 'Cancel'),
