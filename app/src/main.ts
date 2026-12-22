@@ -15,7 +15,7 @@ import { collectionScreen, type HomeAction } from './home';
 import { money, plural } from './model';
 import { applyTheme, settingsOpenedFrom, settingsPage, type Theme } from './settings';
 import type { Library } from './library';
-import { isShop, searchIcon, SHOP, shopScreen } from './shop';
+import { forwardOldAddress, isShop, searchIcon, SHOP, shopScreen } from './shop';
 import { saveCollection, savedCollection, savedUser, startTrip, stopTrip } from './trip';
 import { configProblem, supabase, supabaseUrl, takeEndedMessage } from './supabase';
 
@@ -220,7 +220,7 @@ function appHeader(lib: Library | null): Array<Node | string> {
   ];
 }
 
-// ---------------------------------------------------------------- Shop mode (#/shop)
+// ---------------------------------------------------------------- Shop mode (#/check)
 
 let closeShop: (() => void) | null = null;
 
@@ -250,6 +250,7 @@ function leaveShop() {
 }
 
 window.addEventListener('hashchange', () => {
+  forwardOldAddress();
   if (closeShop && !isShop(location.hash)) {
     if (location.hash === '#/settings') settingsOpenedFrom(SHOP);
     leaveShop();
@@ -471,6 +472,7 @@ async function begin() {
 }
 
 async function start() {
+  forwardOldAddress();
   // The last color setting, until the account's own loads.
   try {
     applyTheme((localStorage.getItem('inkbin.theme') as Theme | null) ?? 'device');
