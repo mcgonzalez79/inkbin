@@ -11,8 +11,7 @@
 // Without --apply it is a dry run: it does everything except upload, save or delete. It
 // prints totals, never names or paths, because the logs of a public repository are public.
 //
-// Needs SUPABASE_PROJECT_REF, and SUPABASE_ACCESS_TOKEN (to ask Supabase for the project's
-// secret key) or SUPABASE_SECRET_KEY.
+// Needs SUPABASE_PROJECT_REF and SUPABASE_SECRET_KEY (docs/SETUP.md, section 13).
 
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -226,28 +225,16 @@ export function supabaseStore(db) {
   };
 }
 
-/** A client whose key works: the one given, or the project's own, asked for with the access token. */
-async function connect(env) {
+async function connect({ SUPABASE_PROJECT_REF: ref, SUPABASE_SECRET_KEY: key }) {
+  if (!ref || !key) throw new Error('Set SUPABASE_PROJECT_REF and SUPABASE_SECRET_KEY (docs/SETUP.md, section 13).');
   const { createClient } = await import('@supabase/supabase-js');
-  const ref = env.SUPABASE_PROJECT_REF;
-  let keys = [env.SUPABASE_SECRET_KEY];
-  if (!keys[0]) {
-    const res = await fetch(`https://api.supabase.com/v1/projects/${ref}/api-keys?reveal=true`, { headers: { Authorization: `Bearer ${env.SUPABASE_ACCESS_TOKEN}` } });
-    if (!res.ok) throw new Error(`Supabase did not give the project's keys (HTTP ${res.status}). Check SUPABASE_ACCESS_TOKEN and SUPABASE_PROJECT_REF.`);
-    const all = await res.json();
-    keys = all.filter((k) => k.type === 'secret' || k.name === 'service_role').map((k) => k.api_key).filter(Boolean);
-    // Never in the log, whatever happens later.
-    if (env.GITHUB_ACTIONS) for (const k of keys) console.log(`::add-mask::${k}`);
+  const db = createClient(`https://${ref}.supabase.co`, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  // A publishable key connects too, but sees no buckets: stop before mistaking that for "no pictures".
+  const { data, error } = await db.storage.listBuckets();
+  if (error || !data.some((b) => b.id === 'covers')) {
+    throw new Error(`Could not open the project's storage${error ? `: ${error.message}` : ''}. Check that SUPABASE_SECRET_KEY is the secret key, not the publishable one.`);
   }
-  let problem = 'no secret key was found';
-  for (const key of keys) {
-    const db = createClient(`https://${ref}.supabase.co`, key, { auth: { persistSession: false, autoRefreshToken: false } });
-    // Older keys may be turned off, so use the first that can read the buckets.
-    const { data, error } = await db.storage.listBuckets();
-    if (!error && data.some((b) => b.id === 'covers')) return db;
-    problem = error?.message ?? 'the storage buckets were not found';
-  }
-  throw new Error(`Could not connect to Supabase: ${problem}.`);
+  return db;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
