@@ -2263,14 +2263,22 @@ button.slot.gap {
   padding: 8px 10px;
   white-space: nowrap;
 }
+/* Add comics is the main one, so it gets the room that's left. */
+.home-buttons .btn--shop {
+  flex: none;
+  padding: 8px 18px;
+}
 .btn--shop {
   gap: 8px;
   padding: 8px 20px;
   border-width: 2px;
   text-decoration: none;
 }
-/* The words need the room on the narrowest phones. */
-@media (max-width: 345px) {
+/* On a phone, the icon would make it as wide as Add comics. */
+@media (max-width: 480px) {
+  .home-buttons .btn--shop {
+    padding: 8px 12px;
+  }
   .home-buttons .shop-icon {
     display: none;
   }
