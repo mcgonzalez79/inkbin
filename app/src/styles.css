@@ -2057,6 +2057,7 @@ button.slot.gap {
 }
 .sheet-head-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   flex: 1;
 }
@@ -2467,6 +2468,12 @@ button.slot.gap {
 }
 .shop-more {
   min-height: 44px;
+  padding: 0;
+}
+.shop-results {
+  display: block;
+  min-height: 44px;
+  margin: -8px 0 4px;
   padding: 0;
 }
 .shop-copies {

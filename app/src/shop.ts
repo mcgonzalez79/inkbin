@@ -125,6 +125,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   let current: TripItem | null = null;
   /** How many matches the card shows so far. */
   let choicesShown = CHOICES;
+  /** How far down the matches one was picked. */
+  let choicesScroll = 0;
   /** The card is asking what was paid. */
   let paying = false;
   /** When the card last changed, so a tap meant for the card before it doesn't count. */
@@ -458,10 +460,14 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
             })
             .catch(() => undefined);
         }
-        delete item.choices;
-        delete item.choiceTotal;
-        delete item.choicePartial;
-        delete item.narrow;
+        // Picked from the results: keep them, to go back to.
+        if (pick && item.choices) item.searched = s;
+        else {
+          delete item.choices;
+          delete item.choiceTotal;
+          delete item.choicePartial;
+          delete item.narrow;
+        }
         delete item.unverified;
         item.state = 'known';
         // Bought before the answer came: note now what it filled.
@@ -549,6 +555,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   const showCard = (item: TripItem, audible = false) => {
     current = item;
     choicesShown = CHOICES;
+    choicesScroll = 0;
     paying = false;
     changedAt = Date.now();
     card.hidden = false;
@@ -584,6 +591,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   /** Closes the details sheet, while it is open. */
   let closeDetails: (() => void) | null = null;
+  /** Redraws the buttons at the top of the open details, when the card's change. */
+  let drawDetailButtons: (() => void) | null = null;
 
   /** Everything known about the comic on the card: dates, creators, characters. Scanning waits while it's open. */
   function showDetails(item: TripItem, copy: Comic | null) {
@@ -617,9 +626,22 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       );
     };
     fill(item.issue ?? null);
-    dialog.append(sheetHead(close), body);
+    const error = h('p', { class: 'error', role: 'alert', hidden: '' });
+    const actions = h('div', { class: 'sheet-head-buttons' });
+    drawDetailButtons = () => {
+      error.hidden = true;
+      actions.replaceChildren(
+        ...detailButtons(item, verdictOf(item), (e) => {
+          error.textContent = e instanceof Error ? e.message : 'Something went wrong.';
+          error.hidden = false;
+        }),
+      );
+    };
+    drawDetailButtons();
+    dialog.append(sheetHead(close, actions), error, body);
     dialog.addEventListener('close', () => {
       closeDetails = null;
+      drawDetailButtons = null;
       holdCamera();
     });
     closeDetails = close;
@@ -690,6 +712,9 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       h(
         'div',
         { class: 'shop-card-body' },
+        item.choices && !p && !paying && item.state !== 'choices' && item.state !== 'checking'
+          ? h('button', { class: 'linkish shop-results', type: 'button', onclick: tap(() => backToResults(item)) }, '\u2190 Search results')
+          : '',
         h(
           'div',
           { class: 'shop-about' },
@@ -715,6 +740,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
                   `${ch.series}${ch.startYear ? ` (${ch.startYear})` : ch.volume ? ` (Vol. ${ch.volume})` : ''} #${ch.number}`,
                   [ch.publisher, ch.coverDate].filter(Boolean).join(' \u00b7 '),
                   tap(() => {
+                    choicesScroll = card.scrollTop;
                     item.state = 'checking';
                     drawCard();
                     void identify(item, { pick: { source: ch.source, id: ch.id, ...(item.digits ? { upc: item.digits } : {}) } });
@@ -731,6 +757,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
           : '',
       ),
     );
+    drawDetailButtons?.();
     // Your own copy's stored cover needs a signed link; get it, then draw again.
     if (v?.copies.length && !own && navigator.onLine) {
       void signComics(v.copies)
@@ -739,9 +766,62 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     }
   }
 
+  const button = (label: string, action: (e: Event) => void, primary = false) =>
+    h('button', { class: `btn${primary ? ' btn--primary' : ''}`, type: 'button', onclick: tap(action) }, label);
+
+  /** Asks the price on the card, closing the details if they're open. */
+  function buyButton(label: string, primary = false) {
+    return button(
+      label,
+      () => {
+        closeDetails?.();
+        paying = true;
+        holdCamera();
+        drawCard();
+        card.querySelector<HTMLInputElement>('.shop-pay input')?.focus();
+      },
+      primary,
+    );
+  }
+
+  /** Bought it, and Want it or Take off wanted list: on the card and at the top of its details. */
+  function buyAndWant(item: TripItem, v: Verdict | null, fail: (e: unknown) => void): HTMLElement[] {
+    const out = [buyButton(v?.kind === 'have' ? 'Bought another' : 'Bought it', v?.kind !== 'have')];
+    if (item.wanted) {
+      out.push(
+        button('Take off wanted list', async (e) => {
+          (e.currentTarget as HTMLButtonElement | null)?.setAttribute('disabled', '');
+          try {
+            await unwant(item);
+            drawCard();
+          } catch (err) {
+            fail(err);
+          }
+        }),
+      );
+    } else if (v?.kind === 'new' && item.subject?.issue) {
+      out.push(
+        button('Want it', () => {
+          const s = item.subject!;
+          const row = wantRow({ key: v.series?.key ?? s.seriesKey ?? undefined, title: s.title, run: s.run, seriesId: v.series?.seriesId ?? s.seriesId }, s.issue, s.variant, item.issue?.id ?? null);
+          item.wanted = row;
+          saveTrip();
+          want([row]);
+          changedAt = Date.now();
+          drawCard();
+        }),
+      );
+    }
+    return out;
+  }
+
+  function detailButtons(item: TripItem, v: Verdict | null, fail: (e: unknown) => void): HTMLElement[] {
+    const out = item.bought ? [button('Undo', () => void unbuy(item).catch(fail))] : buyAndWant(item, v, fail);
+    for (const b of out) b.classList.add('btn--small');
+    return out;
+  }
+
   function buttons(item: TripItem, v: Verdict | null, fail: (e: unknown) => void): Node {
-    const button = (label: string, action: (e: Event) => void, primary = false) =>
-      h('button', { class: `btn${primary ? ' btn--primary' : ''}`, type: 'button', onclick: tap(action) }, label);
     if (item.bought) return h('div', { class: 'shop-buttons' }, button('Undo', () => void unbuy(item).catch(fail)), nextButton());
     // Nothing to decide until the answer is in.
     if (item.state === 'checking' && !v) return document.createTextNode('');
@@ -770,44 +850,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       );
     }
 
-    function buyButton(label: string, primary = false) {
-      return button(
-        label,
-        () => {
-          paying = true;
-          holdCamera();
-          drawCard();
-          card.querySelector<HTMLInputElement>('.shop-pay input')?.focus();
-        },
-        primary,
-      );
-    }
-    const out: Node[] = [buyButton(v?.kind === 'have' ? 'Bought another' : 'Bought it', v?.kind !== 'have')];
-    if (item.wanted) {
-      out.push(
-        button('Take off wanted list', async (e) => {
-          (e.currentTarget as HTMLButtonElement | null)?.setAttribute('disabled', '');
-          try {
-            await unwant(item);
-            drawCard();
-          } catch (err) {
-            fail(err);
-          }
-        }),
-      );
-    } else if (v?.kind === 'new' && item.subject?.issue) {
-      out.push(
-        button('Want it', () => {
-          const s = item.subject!;
-          const row = wantRow({ key: v.series?.key ?? s.seriesKey ?? undefined, title: s.title, run: s.run, seriesId: v.series?.seriesId ?? s.seriesId }, s.issue, s.variant, item.issue?.id ?? null);
-          item.wanted = row;
-          saveTrip();
-          want([row]);
-          changedAt = Date.now();
-          drawCard();
-        }),
-      );
-    }
+    const out: Node[] = buyAndWant(item, v, fail);
     if (!v) {
       out.push(
         button('Pick the series', () => {
@@ -819,20 +862,29 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       if (item.state === 'waiting') out.push(button('Try again', () => void (checking(item), identify(item))));
     }
     if (item.unchecked && v) out.push(button('Try again', () => void (checking(item), identify(item))));
-    // After "Not listed?", in case it was there after all.
-    if (item.choices) {
-      out.push(
-        button('See the matches again', () => {
-          item.state = 'choices';
-          delete item.message;
-          saveTrip();
-          changedAt = Date.now();
-          drawCard();
-          holdCamera();
-        }),
-      );
-    }
     return h('div', { class: 'shop-buttons' }, ...out);
+  }
+
+  /** Back to the matches this comic was picked from, or that it wasn't in. */
+  function backToResults(item: TripItem) {
+    const search: TripItem = {
+      id: newId(),
+      at: item.at,
+      digits: item.digits,
+      state: 'choices',
+      subject: item.searched !== undefined ? item.searched : item.subject,
+      choices: item.choices,
+      choiceTotal: item.choiceTotal,
+      choicePartial: item.choicePartial,
+      narrow: item.narrow,
+    };
+    // The one that was only looked at makes way; one put on the wanted list stays in the trip.
+    if (!item.wanted) currentTrip().items = currentTrip().items.filter((i) => i !== item);
+    const [shown, scroll] = [choicesShown, choicesScroll];
+    showCard(remember(search));
+    choicesShown = shown;
+    drawCard();
+    card.scrollTop = scroll;
   }
 
   /** Under the matches: how many are showing, and a way to see the rest. */

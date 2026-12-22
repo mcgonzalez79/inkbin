@@ -38,6 +38,8 @@ export interface TripItem {
   /** Where the details came from. */
   credit?: Credit;
   choices?: Candidate[];
+  /** What was searched for, once one of the choices is picked, so the results can be gone back to. */
+  searched?: Subject | null;
   /** How many matches there are in all; choices holds the closest. */
   choiceTotal?: number;
   /** What the matches were narrowed by. */
