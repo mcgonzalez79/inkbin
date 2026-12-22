@@ -71,6 +71,33 @@ export function readAddOn(upc: string): AddOn | null {
 /** "Cover B" for cover digit 2; the main cover (1, or 0) has no variant name. */
 export const coverName = (cover: number) => (cover > 1 && cover <= 26 ? `Cover ${String.fromCharCode(64 + cover)}` : null);
 
+/**
+ * Puts the closest series names first. "hulk": Hulk, then names that end with it (The Incredible Hulk),
+ * then longer names around it (Captain Universe / Hulk), then part-words (She-Hulk, Fall of the Hulks).
+ * Names that are equally close keep the order the database gave them.
+ */
+export function closestFirst<T extends { series: string }>(candidates: T[], series: string): T[] {
+  // Hyphens stay, so that She-Hulk isn't read as a Hulk title.
+  const plain = (s: string) =>
+    s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f'\u2019.]/g, '').replace(/[^a-z0-9-]+/g, ' ').trim().replace(/^the /, '');
+  const words = plain(series).split(/[ -]+/).filter(Boolean);
+  if (!words.length) return candidates;
+  const phrase = new RegExp(`(?<![a-z0-9-])${words.join('[ -]?')}(?![a-z0-9-])`);
+  const score = (name: string) => {
+    const title = plain(name);
+    const extra = title.split(/[ -]+/).filter(Boolean).length - words.length;
+    const at = phrase.exec(title);
+    if (!at) return 10_000 + extra;
+    if (at[0] === title) return 0;
+    // At the same length, "Incredible Hulk" is likelier than "Hulk 2099".
+    return Math.max(1, extra) * 2 + (at.index + at[0].length === title.length ? 0 : 1);
+  };
+  return candidates
+    .map((c) => ({ c, score: score(c.series) }))
+    .sort((a, b) => a.score - b.score)
+    .map(({ c }) => c);
+}
+
 /** Every word of the search appears in the title (ignoring case, punctuation and "the"). */
 export function titleMatches(title: string, series: string): boolean {
   const norm = (s: string) =>

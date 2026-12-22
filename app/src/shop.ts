@@ -95,6 +95,9 @@ async function lookUp(req: LookupRequest): Promise<LookupResponse> {
   return r;
 }
 
+/** Matches shown at first, and added by each Show more. */
+const CHOICES = 8;
+
 const HEADLINE: Record<Verdict['kind'], string> = {
   want: 'You want this',
   have: 'You already have it',
@@ -120,6 +123,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   let unreachable = false;
   let camera: Camera | null = null;
   let current: TripItem | null = null;
+  /** How many matches the card shows so far. */
+  let choicesShown = CHOICES;
   /** The card is asking what was paid. */
   let paying = false;
   /** When the card last changed, so a tap meant for the card before it doesn't count. */
@@ -407,7 +412,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   }
 
   /** Asks the databases what a scanned or typed comic is, and updates its card. */
-  async function identify(item: TripItem, pick?: LookupRequest) {
+  async function identify(item: TripItem, pick?: LookupRequest, narrow?: TripItem['narrow']) {
     const s = item.subject;
     const barcode = item.digits ? parseComicBarcode(item.digits.slice(0, 12), item.digits.slice(12) || null) : null;
     let r: LookupResponse | { status: 'match'; issue: SavedIssue };
@@ -425,6 +430,14 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
     const before = item.state;
     delete item.message;
+    if (pick && item.choices && r.status !== 'match' && r.status !== 'choices') {
+      // The matches are still there to pick from.
+      item.state = 'choices';
+      item.message = r.status === 'none' && narrow ? `Nothing matches ${[narrow.publisher, narrow.year].filter(Boolean).join(', ')}.` : r.status === 'error' && r.transient ? NO_SIGNAL : r.message;
+      saveTrip();
+      if (current === item) drawCard();
+      return;
+    }
     switch (r.status) {
       case 'match': {
         const found = subjectOfIssue(r.issue);
@@ -445,6 +458,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
             .catch(() => undefined);
         }
         delete item.choices;
+        delete item.choiceTotal;
+        delete item.narrow;
         delete item.unverified;
         item.state = 'known';
         // Bought before the answer came: note now what it filled.
@@ -459,8 +474,12 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         // Worked out from your own collection already, or picked from it: no need to ask.
         if (item.unverified || s?.seriesKey) item.state = 'known';
         else {
-          item.choices = r.choices.slice(0, 8);
+          item.choices = r.choices;
+          item.choiceTotal = r.total;
+          if (narrow) item.narrow = narrow;
+          else delete item.narrow;
           item.state = 'choices';
+          if (current === item) choicesShown = CHOICES;
         }
         break;
       case 'none':
@@ -524,6 +543,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   const showCard = (item: TripItem, audible = false) => {
     current = item;
+    choicesShown = CHOICES;
     paying = false;
     changedAt = Date.now();
     card.hidden = false;
@@ -645,6 +665,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     if (p) lines.push(p.paid === null ? 'No price typed in.' : `You paid ${paidPrice(p.paid)}.`, p.copyId !== null ? 'It\u2019s in your inbox.' : navigator.onLine && !unreachable ? 'Going into your inbox.' : 'Safe on this phone. It goes into your inbox once there\u2019s a signal.');
     else if (v) lines.push(...verdictLines(v));
     if (v && !p && !item.issue && !item.subject?.seriesKey && item.message) lines.push(item.message);
+    if (item.state === 'choices' && item.message) lines.push(item.message);
     if (!v && item.state === 'waiting') lines.push(item.message ?? NO_SIGNAL);
     if (!v && item.state === 'unknown') lines.push(item.message ?? 'No comic database knows this barcode.');
     if (item.unverified && !p) lines.push('Worked out from the barcode of another issue you own. Check that the title matches.');
@@ -674,11 +695,12 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
             details ? h('button', { class: 'linkish shop-more', type: 'button', onclick: details }, 'More details') : '',
           ),
         ),
+        item.state === 'choices' && item.choices ? narrowForm(item) : '',
         item.state === 'choices' && item.choices
           ? h(
               'div',
               { class: 'choices' },
-              ...item.choices.map((ch) =>
+              ...item.choices.slice(0, choicesShown).map((ch) =>
                 choiceButton(
                   ch.image,
                   `${ch.series}${ch.startYear ? ` (${ch.startYear})` : ch.volume ? ` (Vol. ${ch.volume})` : ''} #${ch.number}`,
@@ -692,6 +714,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
               ),
             )
           : '',
+        item.state === 'choices' && item.choices ? moreChoices(item) : '',
         paying ? payForm(item, fail) : buttons(item, v, fail),
         error,
         item.credit && !paying
@@ -713,7 +736,20 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     if (item.bought) return h('div', { class: 'shop-buttons' }, button('Undo', () => void unbuy(item).catch(fail)), nextButton());
     // Nothing to decide until the answer is in.
     if (item.state === 'checking' && !v) return document.createTextNode('');
-    if (item.state === 'choices') return h('div', { class: 'shop-buttons' }, buyButton('Bought it, sort it out later'));
+    if (item.state === 'choices') {
+      return h(
+        'div',
+        { class: 'shop-buttons' },
+        button('None of these', () => {
+          item.state = item.subject ? 'known' : 'unknown';
+          item.message = item.subject ? 'None of the matches was it. You can still keep it as you typed it.' : 'None of the matches was it.';
+          saveTrip();
+          changedAt = Date.now();
+          drawCard();
+          holdCamera();
+        }),
+      );
+    }
 
     function buyButton(label: string, primary = false) {
       return button(
@@ -763,7 +799,93 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       );
       if (item.state === 'waiting') out.push(button('Try again', () => void (checking(item), identify(item))));
     }
+    // After "None of these", in case it was there after all.
+    if (item.choices) {
+      out.push(
+        button('See the matches again', () => {
+          item.state = 'choices';
+          delete item.message;
+          saveTrip();
+          changedAt = Date.now();
+          drawCard();
+          holdCamera();
+        }),
+      );
+    }
     return h('div', { class: 'shop-buttons' }, ...out);
+  }
+
+  /** Under the matches: how many are showing, and a way to see the rest. */
+  function moreChoices(item: TripItem): Node {
+    const here = item.choices!.length;
+    const total = Math.max(item.choiceTotal ?? here, here);
+    const showing = Math.min(choicesShown, here);
+    if (total <= showing) return document.createTextNode('');
+    return h(
+      'div',
+      { class: 'choices-more' },
+      h('p', { class: 'muted small' }, `Showing ${showing} of ${total}.${showing === here ? ' Narrow it down to find the rest.' : ''}`),
+      showing < here
+        ? h(
+            'button',
+            {
+              class: 'btn btn--small',
+              type: 'button',
+              onclick: () => {
+                choicesShown += CHOICES;
+                drawCard();
+                card.querySelectorAll<HTMLElement>('.choice')[showing]?.focus({ preventScroll: true });
+              },
+            },
+            'Show more',
+          )
+        : '',
+    );
+  }
+
+  /** Above the matches of a typed name: an optional year or publisher, for names like Hulk or Batman. */
+  function narrowForm(item: TripItem): Node | string {
+    const s = item.subject;
+    if (item.digits || !s || (!item.narrow && (item.choiceTotal ?? item.choices!.length) <= CHOICES)) return '';
+    const field = (label: string, value: string, attrs: Record<string, string>) => {
+      const input = h('input', { autocomplete: 'off', enterkeyhint: 'search', ...attrs }) as HTMLInputElement;
+      input.value = value;
+      return { input, node: h('label', { class: 'field' }, h('span', {}, label), input) };
+    };
+    const year = field('Year on the cover', item.narrow?.year ?? '', { inputmode: 'numeric', maxlength: '4', placeholder: '1974' });
+    const publisher = field('Publisher', item.narrow?.publisher ?? '', { placeholder: 'Marvel' });
+    const again = (narrow?: TripItem['narrow']) => {
+      checking(item);
+      void identify(item, { series: s.title, issue: s.issue, run: s.run, publisher: narrow?.publisher || s.publisher, year: narrow?.year }, narrow);
+    };
+    const problem = h('p', { class: 'error', role: 'alert', hidden: '' });
+    return h(
+      'details',
+      { class: 'narrow', ...(item.narrow ? { open: '' } : {}) },
+      h('summary', {}, 'Narrow it down'),
+      h(
+        'form',
+        {
+          onsubmit: (e: Event) => {
+            e.preventDefault();
+            const narrow = { year: year.input.value.trim(), publisher: publisher.input.value.trim() };
+            problem.hidden = !narrow.year || /^\d{4}$/.test(narrow.year);
+            problem.textContent = 'Type the year with 4 digits, like 1974.';
+            if (!problem.hidden) return;
+            if (narrow.year || narrow.publisher) again(narrow);
+            else if (item.narrow) again();
+          },
+        },
+        h('div', { class: 'narrow-fields' }, year.node, publisher.node),
+        problem,
+        h(
+          'div',
+          { class: 'narrow-buttons' },
+          h('button', { class: 'btn btn--small', type: 'submit' }, 'Search again'),
+          item.narrow ? h('button', { class: 'linkish', type: 'button', onclick: () => again() }, 'Clear') : '',
+        ),
+      ),
+    );
   }
 
   const checking = (item: TripItem) => {

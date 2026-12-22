@@ -38,6 +38,10 @@ export interface TripItem {
   /** Where the details came from. */
   credit?: Credit;
   choices?: Candidate[];
+  /** How many matches there are in all; choices holds the closest. */
+  choiceTotal?: number;
+  /** What the matches were narrowed by. */
+  narrow?: { year: string; publisher: string };
   message?: string;
   /** Put on the Wanted list from here, so it can be taken off again. */
   wanted?: WantRow;

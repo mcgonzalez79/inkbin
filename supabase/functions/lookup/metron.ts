@@ -10,6 +10,9 @@ export const METRON_LIMITS: RateLimit[] = [
   { seconds: 86400, max: 4800 },
 ];
 
+/** Most pages read for one typed search. */
+const MAX_PAGES = 3;
+
 interface Named {
   id: number;
   name: string;
@@ -87,9 +90,23 @@ export function metronProvider(fetcher: Fetcher, username: string, password: str
     url: null,
   });
 
-  const list = async (params: Record<string, string | number | undefined>) => {
+  /** Metron answers a page at a time, in name order, so a common name needs a few pages to reach the closest ones. */
+  const list = async (params: Record<string, string | number | undefined>, pages = 1) => {
     const data = await get<MetronList<MetronListIssue>>('issue/', params, 7);
-    return { candidates: (data.results ?? []).map(toCandidate), total: data.count ?? 0 };
+    const total = data.count ?? 0;
+    const results = [...(data.results ?? [])];
+    for (let page = 2; page <= pages && results.length > 0 && results.length < total; page++) {
+      try {
+        const next = await get<MetronList<MetronListIssue>>('issue/', { ...params, page }, 7);
+        if (!next.results?.length) break;
+        results.push(...next.results);
+      } catch (e) {
+        // The first page is still a useful answer.
+        console.error('metron: a further page failed', e);
+        break;
+      }
+    }
+    return { candidates: results.map(toCandidate), total };
   };
 
   const series = async (id: number): Promise<SeriesDetail> => {
@@ -113,14 +130,17 @@ export function metronProvider(fetcher: Fetcher, username: string, password: str
     source: 'metron',
 
     search: (q: SearchQuery) =>
-      list({
-        series_name: q.series,
-        number: q.issue,
-        series_year_began: q.runYear,
-        series_volume: q.runVolume,
-        cover_year: q.year,
-        publisher_name: q.publisher,
-      }),
+      list(
+        {
+          series_name: q.series,
+          number: q.issue,
+          series_year_began: q.runYear,
+          series_volume: q.runVolume,
+          cover_year: q.year,
+          publisher_name: q.publisher,
+        },
+        MAX_PAGES,
+      ),
 
     async searchUpc(upc: string) {
       const exact = await list({ upc });

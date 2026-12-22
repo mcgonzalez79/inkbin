@@ -1,7 +1,7 @@
 // The lookup itself: Metron first, then Comic Vine (when turned on).
 // Each source checks the cache before asking the service.
 
-import { coverName, normalizeUpc, readAddOn, toSearchQuery } from './query.ts';
+import { closestFirst, coverName, normalizeUpc, readAddOn, toSearchQuery } from './query.ts';
 import { CREDITS, ConfigError, DemoLimit, RateLimited } from './types.ts';
 import type { Candidate, IssueDetail, LookupRequest, LookupResponse, Provider, SavedIssue, Source } from './types.ts';
 
@@ -63,7 +63,7 @@ export async function lookup(req: LookupRequest, deps: LookupDeps): Promise<Look
     if (typeof query === 'string') return { status: 'error', message: query };
     for (const p of providers) {
       const found = await p.search(query);
-      if (found.total > 0) return await answer(p, found.candidates, found.total, deps);
+      if (found.total > 0) return await answer(p, closestFirst(found.candidates, query.series), found.total, deps);
     }
     return {
       status: 'none',

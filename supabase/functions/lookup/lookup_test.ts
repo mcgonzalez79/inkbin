@@ -3,7 +3,7 @@ import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { comicVineProvider } from './comicvine.ts';
 import { comicVineEnabled, lookup, withAddOn } from './lookup.ts';
 import { metronProvider } from './metron.ts';
-import { coverName, normalizeIssue, normalizeUpc, parseShortSearch, readAddOn, titleMatches, toSearchQuery } from './query.ts';
+import { closestFirst, coverName, normalizeIssue, normalizeUpc, parseShortSearch, readAddOn, titleMatches, toSearchQuery } from './query.ts';
 import { copyCover, coverPrefix } from './store.ts';
 import { RateLimited } from './types.ts';
 import type { Fetcher, IssueDetail, SavedIssue } from './types.ts';
@@ -50,6 +50,17 @@ Deno.test('title matching ignores case, punctuation and "the"', () => {
   assert(titleMatches('The Incredible Hulk', 'incredible hulk'));
   assert(titleMatches('Amazing Spider-Man', 'amazing spider man'));
   assert(!titleMatches('Hulk', 'incredible hulk'));
+});
+
+Deno.test('the closest series names come first', () => {
+  const order = (names: string[], q: string) => closestFirst(names.map((series) => ({ series })), q).map((c) => c.series);
+  assertEquals(
+    order(['Absolute Carnage: Immortal Hulk', 'All New Savage She-Hulk', 'Captain Universe / Hulk', 'Fall of the Hulks: Alpha', 'Hulk', 'Hulk 2099', 'She-Hulk', 'The Incredible Hulk'], 'hulk'),
+    ['Hulk', 'The Incredible Hulk', 'Hulk 2099', 'Captain Universe / Hulk', 'Absolute Carnage: Immortal Hulk', 'She-Hulk', 'All New Savage She-Hulk', 'Fall of the Hulks: Alpha'],
+  );
+  assertEquals(order(['Spider-Man 2099', 'The Amazing Spider-Man', 'Spider-Man'], 'spider man'), ['Spider-Man', 'The Amazing Spider-Man', 'Spider-Man 2099']);
+  assertEquals(order(['Marvel Tales', 'The Uncanny X-Men', 'X-Men'], 'The X-Men'), ['X-Men', 'The Uncanny X-Men', 'Marvel Tales']);
+  assertEquals(order(['B', 'A'], '?!'), ['B', 'A']);
 });
 
 Deno.test('Comic Vine switch', () => {
@@ -133,6 +144,21 @@ Deno.test('Metron: one result is fetched in full', async () => {
   assertEquals(detail.creators, [{ name: 'Len Wein', roles: ['Writer'] }]);
   assertEquals(detail.genres, ['Super-Hero']);
   assertEquals(detail.year, 1974);
+});
+
+Deno.test('Metron: a common name reads further pages, and keeps what it has if one fails', async () => {
+  const asked: (string | null)[] = [];
+  const pages = (failOn: string): Fetcher => (url) => {
+    const page = url.searchParams.get('page');
+    asked.push(page);
+    if (page === failOn) return Promise.reject(new RateLimited('metron', 30));
+    return Promise.resolve({ count: 9, results: [listItem(Number(page ?? 1) * 10, 1968), listItem(Number(page ?? 1) * 10 + 1, 1999)] });
+  };
+  const all = await metronProvider(pages('none'), 'u', 'p').search({ series: 'hulk', issue: '1' });
+  assertEquals(asked, [null, '2', '3']);
+  assertEquals([all.candidates.length, all.total], [6, 9]);
+  const some = await metronProvider(pages('3'), 'u', 'p').search({ series: 'hulk', issue: '1' });
+  assertEquals([some.candidates.length, some.total], [4, 9]);
 });
 
 Deno.test('Metron: a variant barcode picks the variant cover', async () => {
