@@ -48,6 +48,7 @@ import {
   type ShopLib,
   type Subject,
   type Verdict,
+  seriesInYears,
 } from './verdict';
 
 /** 'start' is the page Shop opens on. 'scan' is the only one that uses the camera. */
@@ -1123,6 +1124,9 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     total: number;
     credit: Credit | null;
     shown: number;
+    /** Years typed above the list, to keep only the series coming out then. */
+    from: string;
+    to: string;
   }
   /** The issues of the series picked from it. */
   interface Issues {
@@ -1147,7 +1151,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     r.status === 'error' && r.transient ? (navigator.onLine && r.message !== NO_SIGNAL ? r.message : 'No signal. Searching for a series needs one.') : 'message' in r ? r.message : 'Something went wrong.';
 
   async function findSeries(query: string) {
-    const f: Found = { query, busy: true, message: '', series: [], total: 0, credit: null, shown: SERIES };
+    const f: Found = { query, busy: true, message: '', series: [], total: 0, credit: null, shown: SERIES, from: '', to: '' };
     found = f;
     issues = null;
     fillTyped?.();
@@ -1283,33 +1287,60 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         pane.scrollTop = 0;
         void loadIssues(issues);
       };
+      const yearBox = (key: 'from' | 'to', attrs: Record<string, string>) => {
+        const box = h('input', { inputmode: 'numeric', maxlength: '4', autocomplete: 'off', ...attrs }) as HTMLInputElement;
+        box.value = f[key];
+        // The list follows as you type; the boxes stay put, so the keyboard does too.
+        box.addEventListener('input', () => {
+          f[key] = box.value;
+          f.shown = SERIES;
+          fillList();
+        });
+        return box;
+      };
+      const under = h('div', {});
+      const fillList = () => {
+        const kept = seriesInYears(f.series, f.from, f.to);
+        const narrowed = kept !== f.series;
+        const partial = f.total > f.series.length ? `the closest ${f.series.length} of ${f.total}` : '';
+        under.replaceChildren(
+          h('div', { class: 'shop-series' }, ...kept.slice(0, f.shown).map(foundRow)),
+          narrowed && !kept.length ? h('p', { class: 'muted', role: 'status' }, 'None of these series came out in those years.') : '',
+          f.shown < kept.length
+            ? more(f.shown, narrowed ? kept.length : f.total, () => {
+                f.shown += SERIES;
+                fillList();
+              })
+            : '',
+          partial && (narrowed || f.shown >= kept.length)
+            ? h('p', { class: 'muted small' }, `${narrowed ? 'Looking in' : 'Showing'} ${partial}. Type more of the name to find the rest.`)
+            : '',
+        );
+      };
+      const foundRow = (s: FoundSeries) =>
+        h(
+          'button',
+          { class: 'sheet-option', type: 'button', onclick: () => pick(s) },
+          h('strong', {}, `${s.series}${s.startYear ? ` (${s.startYear})` : ''}`),
+          h('span', { class: 'muted' }, [s.publisher, years(s), s.issues ? plural(s.issues, 'issue') : ''].filter(Boolean).join(' \u00b7 ')),
+        );
+      fillList();
       return [
         h('button', { class: 'linkish shop-results', type: 'button', onclick: () => ((found = null), fill()) }, '\u2190 Back'),
         h('h3', { class: 'shop-publisher shop-found' }, `Series named \u201c${f.query}\u201d`),
         f.busy ? h('p', { class: 'muted' }, 'Looking\u2026') : '',
         f.message ? h('p', { class: 'error' }, f.message) : '',
-        h(
-          'div',
-          { class: 'shop-series' },
-          ...f.series
-            .slice(0, f.shown)
-            .map((s) =>
-              h(
-                'button',
-                { class: 'sheet-option', type: 'button', onclick: () => pick(s) },
-                h('strong', {}, `${s.series}${s.startYear ? ` (${s.startYear})` : ''}`),
-                h('span', { class: 'muted' }, [s.publisher, years(s), s.issues ? plural(s.issues, 'issue') : ''].filter(Boolean).join(' \u00b7 ')),
-              ),
-            ),
-        ),
-        f.shown < f.series.length
-          ? more(f.shown, f.total, () => {
-              f.shown += SERIES;
-              fill();
-            })
-          : f.total > f.series.length
-            ? h('p', { class: 'muted small' }, `Showing the closest ${f.series.length} of ${f.total}. Type more of the name to find the rest.`)
-            : '',
+        f.series.length > SERIES
+          ? h(
+              'div',
+              { class: 'field found-years', role: 'group', 'aria-label': 'Only series coming out in these years' },
+              h('span', {}, 'Years'),
+              yearBox('from', { placeholder: '1974', 'aria-label': 'Year, or first year of a range' }),
+              'to',
+              yearBox('to', { placeholder: 'optional', 'aria-label': 'Last year of a range, optional' }),
+            )
+          : '',
+        under,
         credit(f.credit),
       ];
     };

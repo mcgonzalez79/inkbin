@@ -19,7 +19,7 @@ export function comicVineEnabled(flag: string | undefined, key: string | undefin
 }
 
 /** Most series returned for a name. */
-const MAX_SERIES = 60;
+const MAX_SERIES = 300;
 /** Most choices returned at once; the owner narrows with run, year or publisher. */
 const MAX_CHOICES = 24;
 

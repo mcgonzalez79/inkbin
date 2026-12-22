@@ -2592,6 +2592,19 @@ button.slot.gap {
   align-items: center;
   gap: 12px;
 }
+.field.found-years {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 14px;
+}
+.found-years span {
+  margin: 0;
+  font-weight: 700;
+}
+.found-years input {
+  width: 6.5em;
+}
 .choices-none {
   margin: 14px 0 0;
 }

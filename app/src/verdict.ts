@@ -2,7 +2,7 @@
 // Pure functions over the saved collection, so they work with no signal and can be tested with `npm test`.
 
 import type { ComicBarcode } from './barcode.ts';
-import type { SavedIssue } from './lookup.ts';
+import type { FoundSeries, SavedIssue } from './lookup.ts';
 import { issueNumber, manualKey, norm, ownedRanges, rangeText, runLabel, seriesName, type Comic, type Series } from './model.ts';
 import { sameIssue, wanted, type Want } from './tally.ts';
 
@@ -290,4 +290,17 @@ export function parsePaid(text: string): number | null {
   if (!t) return null;
   if (!/^(\d{1,6}(\.\d{0,2})?|\.\d{1,2})$/.test(t)) throw new Error('A price is a number, like 4 or 3.50.');
   return Number(t);
+}
+
+/**
+ * The series that were coming out in these years: "1974" alone, a range, or only a last year.
+ * A box still being typed (not 4 digits yet) counts as empty. A series with no end year is
+ * taken as still running, unless it has a single issue; one with no start year is left out.
+ */
+export function seriesInYears<T extends Pick<FoundSeries, 'startYear' | 'endYear' | 'issues'>>(list: T[], from: string, to: string): T[] {
+  const year = (s: string) => (/^\d{4}$/.test(s.trim()) ? Number(s) : null);
+  const [a, b] = [year(from), year(to)];
+  if (a === null && b === null) return list;
+  const [lo, hi] = [a ?? 0, b ?? a!].sort((x, y) => x - y);
+  return list.filter((s) => s.startYear !== null && s.startYear <= hi && (s.endYear ?? (s.issues === 1 ? s.startYear : Infinity)) >= lo);
 }

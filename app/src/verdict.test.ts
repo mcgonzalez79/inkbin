@@ -3,7 +3,7 @@ import test from 'node:test';
 import { parseComicBarcode } from './barcode.ts';
 import { groupSeries, toComic, type CopyRow, type Goal, type GoalRow, type IssueRow } from './model.ts';
 import type { Want } from './tally.ts';
-import { filingName, judge, parsePaid, pickList, resolveBarcode, searchSeries, shoppingList, tripTotals, verdictLines, type Bought, type ShopLib, type Subject } from './verdict.ts';
+import { filingName, judge, parsePaid, pickList, resolveBarcode, searchSeries, seriesInYears, shoppingList, tripTotals, verdictLines, type Bought, type ShopLib, type Subject } from './verdict.ts';
 
 const axis = { id: 7, title: 'Axis', run: null, publisher: 'Marvel', start_year: 2014, end_year: 2014, total_issues: 9 };
 const saga = { id: 9, title: 'Saga', run: null, publisher: 'Image', start_year: 2012, end_year: null, total_issues: null };
@@ -108,4 +108,17 @@ test('trip totals and typed prices', () => {
   assert.equal(parsePaid('3,5'), 3.5);
   assert.equal(parsePaid(' '), null);
   assert.throws(() => parsePaid('cheap'), /number/);
+});
+
+test('series found by name can be narrowed to the years they came out in', () => {
+  const s = (startYear: number | null, endYear: number | null, issues: number | null = 12) => ({ startYear, endYear, issues });
+  const [old, bronze, oneShot, running, unknown] = [s(1962, 1963), s(1968, 1999), s(1974, null, 1), s(2018, null), s(null, null)];
+  const all = [old, bronze, oneShot, running, unknown];
+  assert.equal(seriesInYears(all, '', ''), all);
+  assert.equal(seriesInYears(all, '19', ''), all, 'a year still being typed');
+  assert.deepEqual(seriesInYears(all, '1974', ''), [bronze, oneShot]);
+  assert.deepEqual(seriesInYears(all, '1963', '1970'), [old, bronze]);
+  assert.deepEqual(seriesInYears(all, '1970', '1963'), [old, bronze], 'either way round');
+  assert.deepEqual(seriesInYears(all, '', '1965'), [old]);
+  assert.deepEqual(seriesInYears(all, '2024', ''), [running]);
 });
