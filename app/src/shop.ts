@@ -51,6 +51,7 @@ import {
   issueRange,
   issuesInRange,
   seriesInYears,
+  titleYear,
   verdictLines,
   type Bought,
   type PickSeries,
@@ -434,6 +435,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     } else if (s) {
       const saved = s.seriesId && navigator.onLine ? await savedIssue(s.seriesId, s.issue).catch(() => null) : null;
       r = saved ? { status: 'match', issue: saved } : await lookUp({ series: s.title, issue: s.issue, run: s.run, publisher: s.publisher });
+      // The year typed after the name may be the comic's, not the one its series began.
+      if (r.status === 'none' && s.run && !s.seriesKey) r = await lookUp({ series: s.title, issue: s.issue, publisher: s.publisher });
       const same = r.status === 'choices' ? sameRun(r.choices, s.run) : null;
       if (same) r = await lookUp({ pick: { source: same.source, id: same.id } });
     } else return;
@@ -1187,10 +1190,18 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     found = f;
     issues = null;
     fillTyped?.();
-    const r = await lookUpSeries({ find: query });
+    const { title, year, maybe } = titleYear(query);
+    let r = await lookUpSeries({ find: maybe ? query : title });
+    const split = !!year && (!maybe || r.status === 'none');
+    if (maybe && split) r = await lookUpSeries({ find: title });
     f.busy = false;
     if (r.status === 'series') {
       f.series = r.series;
+      // The year typed: the series that began then first, and only the ones coming out then, if any did.
+      if (split) {
+        f.series = [...r.series].sort((a, b) => Number(String(b.startYear) === year) - Number(String(a.startYear) === year));
+        if (seriesInYears(f.series, year, '').length) f.from = year;
+      }
       f.total = r.total;
       f.credit = r.credit;
     } else f.message = problem(r);
@@ -1417,7 +1428,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         h('h3', { class: 'shop-publisher shop-found' }, `Series named \u201c${f.query}\u201d`),
         f.busy ? h('p', { class: 'muted' }, 'Looking\u2026') : '',
         f.message ? h('p', { class: 'error' }, f.message) : '',
-        f.series.length > SERIES
+        f.series.length > SERIES || f.from || f.to
           ? h(
               'div',
               { class: 'field found-years', role: 'group', 'aria-label': 'Only series coming out in these years' },
@@ -1573,7 +1584,10 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       return [boxes ?? '', showing, under, credit(i.credit)];
     };
 
-    const other = (q: string): PickSeries => ({ key: '', name: q, title: q, run: '', publisher: '', seriesId: null, owned: 0, wanted: 0 });
+    const other = (q: string): PickSeries => {
+      const { title, year, maybe } = titleYear(q);
+      return { key: '', name: q, title: maybe ? q : title, run: maybe ? '' : year, publisher: '', seriesId: null, owned: 0, wanted: 0 };
+    };
     const fill = () => {
       const s = typed.series;
       if (s) {

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { parseComicBarcode } from './barcode.ts';
 import { groupSeries, toComic, type CopyRow, type Goal, type GoalRow, type IssueRow } from './model.ts';
 import type { Want } from './tally.ts';
-import { coverMark, filingName, issueRange, issuesInRange, judge, parsePaid, pickList, resolveBarcode, searchSeries, seriesInYears, shoppingList, tripTotals, verdictLines, type Bought, type ShopLib, type Subject } from './verdict.ts';
+import { coverMark, filingName, issueRange, issuesInRange, judge, parsePaid, pickList, resolveBarcode, searchSeries, seriesInYears, shoppingList, titleYear, tripTotals, verdictLines, type Bought, type ShopLib, type Subject } from './verdict.ts';
 
 const axis = { id: 7, title: 'Axis', run: null, publisher: 'Marvel', start_year: 2014, end_year: 2014, total_issues: 9 };
 const saga = { id: 9, title: 'Saga', run: null, publisher: 'Image', start_year: 2012, end_year: null, total_issues: null };
@@ -121,6 +121,14 @@ test('series found by name can be narrowed to the years they came out in', () =>
   assert.deepEqual(seriesInYears(all, '1970', '1963'), [old, bronze], 'either way round');
   assert.deepEqual(seriesInYears(all, '', '1965'), [old]);
   assert.deepEqual(seriesInYears(all, '2024', ''), [running]);
+});
+
+test('a year typed after a series name is told apart from the name', () => {
+  assert.deepEqual(titleYear(' incredible  hulk (1974) '), { title: 'incredible hulk', year: '1974', maybe: false });
+  assert.deepEqual(titleYear('Hulk(2008)'), { title: 'Hulk', year: '2008', maybe: false });
+  assert.deepEqual(titleYear('Wonder Woman 1984'), { title: 'Wonder Woman', year: '1984', maybe: true });
+  assert.equal(titleYear('Spider-Man 2099').maybe, true, 'asked for as typed first');
+  for (const q of ['1602', 'Hulk (Vol. 2)', '(1974)']) assert.equal(titleYear(q).title, q);
 });
 
 test('a series\u2019 issues can be narrowed to a range of numbers', () => {

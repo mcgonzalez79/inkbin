@@ -326,6 +326,16 @@ export function seriesInYears<T extends Pick<FoundSeries, 'startYear' | 'endYear
   return list.filter((s) => s.startYear !== null && s.startYear <= hi && (s.endYear ?? (s.issues === 1 ? s.startYear : Infinity)) >= lo);
 }
 
+/**
+ * A year typed after a series' name, as series are named here: "Incredible Hulk (1974)".
+ * One without brackets may be part of the name ("Wonder Woman 1984"), so it is only a maybe.
+ */
+export function titleYear(query: string): { title: string; year: string; maybe: boolean } {
+  const q = query.replace(/\s+/g, ' ').trim();
+  const m = /^(.+?) ?\(((?:19|20)\d{2})\)$/.exec(q) ?? /^(.+) ((?:19|20)\d{2})$/.exec(q);
+  return m ? { title: m[1], year: m[2], maybe: !q.endsWith(')') } : { title: q, year: '', maybe: false };
+}
+
 /** The numbers typed as an issue range. A last number below the first is still being typed, so it counts as empty. */
 export function issueRange(from: string, to: string): { lo: number | null; hi: number | null } {
   const n = (s: string) => (/^#?\d{1,5}$/.test(s.trim()) ? Number(s.trim().replace('#', '')) : null);
