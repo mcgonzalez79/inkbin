@@ -931,7 +931,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
           h('div', { class: 'shop-series' }, ...list.map(mine)),
         );
         results.replaceChildren(
-          ...(featured.length ? [h('h3', { class: 'shop-publisher' }, 'Featured series'), ...featured.map(mine)] : []),
+          ...(featured.length ? [h('h3', { class: 'shop-publisher' }, 'Your featured series'), ...featured.map(mine)] : []),
           list.length ? all : '',
         );
         return;
