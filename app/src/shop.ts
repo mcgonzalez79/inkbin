@@ -1,8 +1,8 @@
 // Shop mode: standing at a back-issue bin, "should I buy this?". It opens on a page that offers each
-// way to check a comic (scan its barcode, or pick its series and type the number), the shopping list
-// and this trip. The camera only
-// turns on when asked for. A new way (a photo of the cover) gets its own button there, and hands
-// what it found to showCard like the others. Either way one big card says want it, have it already, or not in the collection.
+// way to check a comic (scan it, or pick its series and type the number), the shopping list and this
+// trip. The camera only turns on when asked for. It reads barcodes for now; reading covers belongs in
+// the same view, handing what it found to showCard. Either way one big card says want it, have it
+// already, or not in the collection.
 // Everything you own or want is answered from the phone, with no signal (see trip.ts, verdict.ts).
 
 import { describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode';
@@ -75,7 +75,7 @@ const icon = (paths: string): Element => {
   span.innerHTML = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
   return span;
 };
-const barcodeIcon = () => icon('<path d="M3 5v14M7 5v14M11 5v14M12.5 5v14M17 5v14M21 5v14"/>');
+const scanIcon = () => icon('<path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4"/><path d="M7 12h10"/>');
 const keyboardIcon = () => icon('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M12 10h.01M17 10h.01M8 14h8"/>');
 
 const isWant = (w: Want, r: WantRow) => w.seriesKey === r.series_key && w.issue === r.issue && w.variant === r.variant;
@@ -197,7 +197,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     top.hidden = !slim;
     if (slim) {
       top.replaceChildren(
-        h('h2', {}, tab === 'scan' ? 'Scan a barcode' : 'Type it in'),
+        h('h2', {}, tab === 'scan' ? 'Scan a comic' : 'Type it in'),
         offline,
         h('button', { class: 'btn btn--small', type: 'button', onclick: toStart }, 'Done'),
       );
@@ -250,8 +250,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
     page(
       'Shop',
-      // The ways to check a comic. A photo of the cover goes between these once there's AI to read it.
-      h('div', { class: 'shop-ways' }, way(barcodeIcon(), 'Scan a barcode', () => open('scan'), true), way(keyboardIcon(), 'Type it in', typeIt)),
+      // "Scan a comic", not "a barcode": the same camera will read covers too, once there's AI for it.
+      h('div', { class: 'shop-ways' }, way(scanIcon(), 'Scan a comic', () => open('scan'), true), way(keyboardIcon(), 'Type it in', typeIt)),
       link(
         'list',
         'Shopping list',
