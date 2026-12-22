@@ -349,17 +349,17 @@ npm run dev
 
 `npm test` runs the app's unit tests (barcode parsing; the collection model behind the core screens: missing issues, grouping, search; and backups, restore and CSV export). `npm run icons` redraws the logo SVGs and PNG icons in `app/public/brand/`.
 
-## 12. Shop mode
+## 12. Check comics (Shop mode)
 
 ### Run the price paid migration
 
 In **SQL Editor**, run `supabase/migrations/20261225000000_price_paid.sql` (safe to run
-again). It adds an optional `price_paid` to each comic. Until it runs, Shop mode still
+again). It adds an optional `price_paid` to each comic. Until it runs, Check comics still
 works, and a price typed there is kept in the comic's notes instead.
 
 ### Using it
 
-**Shop** on the home screen (or a long press on the app's icon on Android) answers
+**Check comics** on the home screen (or a long press on the app's icon on Android) answers
 "should I buy this?" without adding anything:
 
 - **Scan a comic** (by its barcode) turns the camera on. It never opens by itself, and **Done** turns it off.

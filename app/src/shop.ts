@@ -1,4 +1,4 @@
-// Shop mode: standing at a back-issue bin, "should I buy this?". It opens on a page that offers each
+// Shop mode, "Check comics" in the app: standing at a back-issue bin, "should I buy this?". It opens on a page that offers each
 // way to check a comic (scan it, or pick its series and type the number), the shopping list and this
 // trip. The camera only turns on when asked for. It reads barcodes for now; reading covers belongs in
 // the same view, handing what it found to showCard. Either way one big card says want it, have it
@@ -67,24 +67,15 @@ const tabOf = (hash: string): Tab => (['scan', 'type', 'list', 'trip'] as const)
 const PATIENCE = 12_000;
 const NO_SIGNAL = 'No signal. It will be checked when you\u2019re back online.';
 
-/** A shopping bag, for the Shop button. */
-export function bagIcon(): Element {
-  const span = h('span', { class: 'bag', 'aria-hidden': 'true' });
-  span.innerHTML =
-    '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
-    '<path d="M5 8h14l-1 12.5H6L5 8z"/><path d="M8.5 11V6.5a3.5 3.5 0 0 1 7 0V11"/></svg>';
-  return span;
-}
-
 const icon = (paths: string): Element => {
-  const span = h('span', { class: 'bag', 'aria-hidden': 'true' });
+  const span = h('span', { class: 'shop-icon', 'aria-hidden': 'true' });
   span.innerHTML = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
   return span;
 };
 const scanIcon = () => icon('<path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4"/><path d="M7 12h10"/>');
 const keyboardIcon = () => icon('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M12 10h.01M17 10h.01M8 14h8"/>');
 
-const searchIcon = () => icon('<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>');
+export const searchIcon = () => icon('<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>');
 
 const isWant = (w: Want, r: WantRow) => w.seriesKey === r.series_key && w.issue === r.issue && w.variant === r.variant;
 
@@ -209,7 +200,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   const page = (title: string, ...body: Array<Node | string>) => {
     const back = tab === 'start'
       ? h('a', { class: 'btn back', href: '#/' }, '\u2190 All series')
-      : h('button', { class: 'btn back', type: 'button', onclick: toStart }, '\u2190 Shop');
+      : h('button', { class: 'btn back', type: 'button', onclick: toStart }, '\u2190 Check comics');
     pane.replaceChildren(
       h('div', { class: 'shop-page' }, ...hooks.header(lib), back, h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, title), offline), ...body)),
     );
@@ -277,7 +268,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const unsaved = queueItems().filter((q) => q.session === SHOP_SESSION && isPending(q)).length;
 
     page(
-      'Shop',
+      'Check comics',
       // "Scan a comic", not "a barcode": the same camera will read covers too, once there's AI for it.
       h('div', { class: 'shop-ways' }, way(scanIcon(), 'Scan a comic', () => open('scan'), true), way(keyboardIcon(), 'Type it in', typeIt)),
       link(

@@ -2252,19 +2252,30 @@ button.slot.gap {
   padding-right: 12px;
 }
 
-/* Milestone 10.6: Shop mode. The Shop button beside Add comics, then its own full screen. */
+/* Milestone 10.6: Shop mode. The Check comics button beside Add comics, then its own full screen. */
 .home-buttons {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
   gap: 10px;
 }
+.home-buttons .btn {
+  flex: 1 1 auto;
+  width: auto;
+  padding: 8px 10px;
+  white-space: nowrap;
+}
 .btn--shop {
-  gap: 10px;
+  gap: 8px;
   padding: 8px 20px;
   border-width: 2px;
   text-decoration: none;
 }
-.bag {
+/* The words need the room on the narrowest phones. */
+@media (max-width: 345px) {
+  .home-buttons .shop-icon {
+    display: none;
+  }
+}
+.shop-icon {
   display: inline-flex;
 }
 

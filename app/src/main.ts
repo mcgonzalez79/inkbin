@@ -15,7 +15,7 @@ import { collectionScreen, type HomeAction } from './home';
 import { money, plural } from './model';
 import { applyTheme, settingsOpenedFrom, settingsPage, type Theme } from './settings';
 import type { Library } from './library';
-import { bagIcon, isShop, SHOP, shopScreen } from './shop';
+import { isShop, searchIcon, SHOP, shopScreen } from './shop';
 import { saveCollection, savedCollection, savedUser, startTrip, stopTrip } from './trip';
 import { configProblem, supabase, supabaseUrl, takeEndedMessage } from './supabase';
 
@@ -277,7 +277,7 @@ function offlineScreen(userId: string, stillLoading = false) {
         'div',
         { class: 'card' },
         h('h2', {}, stillLoading ? 'Weak signal' : 'No signal'),
-        h('p', {}, `${stillLoading ? 'Your collection is taking a while to load.' : 'Your collection can\u2019t load right now.'} Shop mode still works, from the copy saved on this phone.`),
+        h('p', {}, `${stillLoading ? 'Your collection is taking a while to load.' : 'Your collection can\u2019t load right now.'} Check comics still works, from the copy saved on this phone.`),
         h('div', { class: 'actions' }, shopButton(() => openShop(userId)), h('button', { class: 'btn btn--block', type: 'button', onclick: () => void begin() }, 'Try again')),
       ),
     ),
@@ -300,8 +300,8 @@ function shopButton(onclick?: () => void) {
           }
         : {}),
     },
-    bagIcon(),
-    'Shop',
+    searchIcon(),
+    'Check comics',
   );
 }
 
@@ -402,7 +402,7 @@ async function home(session: Session, next?: HomeAction) {
     failed: () => {
       clearTimeout(slowLoad);
       const box = h('div', { class: 'actions' }, h('button', { class: 'btn btn--block', type: 'button', onclick: () => void begin() }, 'Try again'));
-      void savedCollection(session.user.id).then((s) => s && box.prepend(h('p', {}, 'Shop mode still works, from the copy saved on this phone.'), shopButton()));
+      void savedCollection(session.user.id).then((s) => s && box.prepend(h('p', {}, 'Check comics still works, from the copy saved on this phone.'), shopButton()));
       return box;
     },
     settings: (lib, changed) =>
