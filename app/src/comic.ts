@@ -1,5 +1,6 @@
 // The read-only issue card, and the edit sheet behind its Edit button (also used for Add by hand).
 
+import { zoomable } from './cover-view';
 import { h } from './dom';
 import { showMessage, showUndo } from './undo';
 import {
@@ -282,7 +283,7 @@ export async function showComic(c: Comic, ctx: ComicContext) {
     h(
       'div',
       { class: 'card-top' },
-      h('div', { class: 'card-cover' }, thumb(c, 'cover'), coverLabel ? h('p', { class: 'muted small' }, coverLabel) : ''),
+      h('div', { class: 'card-cover' }, zoomable(thumb(c, 'cover'), comicTitle(c)), coverLabel ? h('p', { class: 'muted small' }, coverLabel) : ''),
       h(
         'div',
         {},

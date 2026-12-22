@@ -4,6 +4,7 @@
 
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { addCopy, listBoxes } from './collection';
+import { zoomable } from './cover-view';
 import { h } from './dom';
 import { addWants } from './library';
 import { wantRow } from './tally';
@@ -173,7 +174,7 @@ function matchCard(r: Extract<LookupResponse, { status: 'match' }>) {
   return h(
     'article',
     { class: 'card match' },
-    cover(issue.cover_image_url, `Cover of ${title}`),
+    zoomable(cover(issue.cover_image_url, `Cover of ${title}`), title),
     h(
       'div',
       {},

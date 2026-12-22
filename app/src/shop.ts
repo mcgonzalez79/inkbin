@@ -9,6 +9,7 @@ import { describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode
 import { beeper, cameraProblem, openCamera, type Camera } from './camera';
 import { choiceButton, nameList, openSheet, sheetHead } from './comic';
 import { warmUpDecoder } from './decoder';
+import { zoomable } from './cover-view';
 import { h } from './dom';
 import { issueCover, loadLibrary, removeWantRow, savedIssue, signComics, thumbUrl, type Library } from './library';
 import { runLookup, runSeriesLookup, type Candidate, type Credit, type FoundSeries, type LookupRequest, type LookupResponse, type SavedIssue, type SeriesRequest, type SeriesResponse } from './lookup';
@@ -630,7 +631,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       ];
       const src = (copy && thumbUrl(copy)) || item.cover;
       body.replaceChildren(
-        h('div', { class: 'card-top' }, picture(src), h('div', {}, h('h2', {}, name))),
+        h('div', { class: 'card-top' }, zoomable(picture(src), name), h('div', {}, h('h2', {}, name))),
         h('div', { class: 'vrows' }, ...rows.flatMap(([k, val]) => (val ? [h('div', { class: 'vrow' }, h('span', {}, k), h('span', {}, val))] : []))),
         item.credit
           ? h('p', { class: 'credit' }, 'Data from ', h('a', { href: item.credit.url, target: '_blank', rel: 'noopener' }, item.credit.name), item.credit.license ? `, ${item.credit.license}` : '', '.')
