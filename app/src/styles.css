@@ -2581,3 +2581,19 @@ button.slot.gap {
 .shop-all {
   margin-top: 10px;
 }
+.shop-other {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: var(--border) solid var(--line);
+}
+.shop-other + p {
+  margin: 0 0 10px;
+}
+.shop-find {
+  gap: 10px;
+  border-width: 2px;
+}
+.shop-find > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

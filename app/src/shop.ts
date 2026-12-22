@@ -78,6 +78,8 @@ const icon = (paths: string): Element => {
 const scanIcon = () => icon('<path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4"/><path d="M7 12h10"/>');
 const keyboardIcon = () => icon('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M12 10h.01M17 10h.01M8 14h8"/>');
 
+const searchIcon = () => icon('<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>');
+
 const isWant = (w: Want, r: WantRow) => w.seriesKey === r.series_key && w.issue === r.issue && w.variant === r.variant;
 
 const newId = () => `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -463,6 +465,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         break;
       case 'none':
         item.state = s ? 'known' : 'unknown';
+        if (s && !s.seriesKey) item.message = 'No comic database has this one. Check the title and number, or save it as you typed it.';
         break;
       default:
         // No signal, or the database is busy. A comic you own or want has its answer already.
@@ -485,14 +488,15 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   /** Tries comics that had no signal again, one after another. */
   let retrying = false;
+  const noSignal = (i: TripItem) => i.message === NO_SIGNAL;
   const retryWaiting = async () => {
     if (retrying || closed || !navigator.onLine) return;
     retrying = true;
     try {
-      for (const item of currentTrip().items.filter((i) => !i.bought && (i.state === 'waiting' || i.unverified))) {
+      for (const item of currentTrip().items.filter((i) => !i.bought && (i.state === 'waiting' || i.unverified || noSignal(i)))) {
         if (closed) return;
         await identify(item);
-        if (item.state === 'waiting') return; // still no luck: leave the rest for later
+        if (item.state === 'waiting' || noSignal(item)) return; // still no luck: leave the rest for later
       }
     } finally {
       retrying = false;
@@ -501,7 +505,9 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   // ---------------------------------------------------------------- the verdict card
 
-  const verdictOf = (item: TripItem): Verdict | null => (item.subject ? judge(item.subject, shopLib(), bought()) : null);
+  /** A series typed by name has no verdict until the lookup says which comic it is. */
+  const undecided = (item: TripItem) => !item.digits && !item.subject?.seriesKey && (item.state === 'checking' || item.state === 'choices');
+  const verdictOf = (item: TripItem): Verdict | null => (item.subject && !undecided(item) ? judge(item.subject, shopLib(), bought()) : null);
 
   /** A sound for each answer, so you can listen instead of look: up for want, down for have. */
   const ring = (item: TripItem) => {
@@ -638,6 +644,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const lines: string[] = [];
     if (p) lines.push(p.paid === null ? 'No price typed in.' : `You paid ${paidPrice(p.paid)}.`, p.copyId !== null ? 'It\u2019s in your inbox.' : navigator.onLine && !unreachable ? 'Going into your inbox.' : 'Safe on this phone. It goes into your inbox once there\u2019s a signal.');
     else if (v) lines.push(...verdictLines(v));
+    if (v && !p && !item.issue && !item.subject?.seriesKey && item.message) lines.push(item.message);
     if (!v && item.state === 'waiting') lines.push(item.message ?? NO_SIGNAL);
     if (!v && item.state === 'unknown') lines.push(item.message ?? 'No comic database knows this barcode.');
     if (item.unverified && !p) lines.push('Worked out from the barcode of another issue you own. Check that the title matches.');
@@ -893,20 +900,24 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   const checkSubject = (subject: Subject, digits = '', existing?: TripItem) => {
     const item = existing ?? remember({ id: newId(), at: Date.now(), digits, state: 'known', subject });
-    showCard(item, true);
     // Own it already: nothing more to look up. Otherwise get the cover and the database's details.
     // A barcode no database knew isn't tried again; the title is what identifies it now.
-    if (!item.issue && !digits && verdictOf(item)?.kind !== 'have') void identify(item);
+    const ask = !item.issue && !digits && verdictOf(item)?.kind !== 'have';
+    if (ask && !subject.seriesKey) item.state = 'checking';
+    showCard(item, !undecided(item));
+    if (ask) void identify(item);
   };
 
   /** "All your series" is unfolded. */
   let allOpen = false;
+  /** Your matching series shown before "Show all", so looking up another one stays in view. */
+  const FEW = 4;
 
   function drawType() {
     if (typed.series) return drawPad(typed.series);
     const list = pickList(shopLib());
     const typing = !!pane.querySelector('input[type=search]:focus');
-    const input = h('input', { type: 'search', placeholder: 'Type any series', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', 'aria-label': 'Find the series' }) as HTMLInputElement;
+    const input = h('input', { type: 'search', placeholder: 'Type any series', enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', 'aria-label': 'Find the series' }) as HTMLInputElement;
     input.value = typed.query;
     const results = h('div', { class: 'shop-series' });
     const choose = (s: PickSeries) => {
@@ -916,6 +927,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     };
     const row = (s: PickSeries, sub: string) =>
       h('button', { class: 'sheet-option', type: 'button', onclick: () => choose(s) }, h('strong', {}, s.name), h('span', { class: 'muted' }, sub));
+    const other = (q: string): PickSeries => ({ key: '', name: q, title: q, run: '', publisher: '', seriesId: null, owned: 0, wanted: 0 });
     const fill = () => {
       typed.query = input.value;
       const hits = searchSeries(list, input.value);
@@ -936,12 +948,28 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         );
         return;
       }
+      // Two parts, so it's plain which are yours and that any other series can be looked up too.
+      const some = hits.length > FEW + 1 ? hits.slice(0, FEW) : hits;
+      const yours = h('div', { class: 'shop-series' }, ...some.map(mine));
+      if (some.length < hits.length) {
+        yours.append(h('button', { class: 'linkish shop-more', type: 'button', onclick: () => yours.replaceChildren(...hits.map(mine)) }, `Show all ${hits.length}`));
+      }
       results.replaceChildren(
-        ...hits.slice(0, 80).map(mine),
-        row({ key: '', name: `Another series: \u201c${q}\u201d`, title: q, run: '', publisher: '', seriesId: null, owned: 0, wanted: 0 }, 'Not one of yours. Needs a signal to look up.'),
+        h('h3', { class: 'shop-publisher' }, 'Your series'),
+        hits.length ? yours : h('p', { class: 'muted' }, 'None of yours match.'),
+        h('h3', { class: 'shop-publisher shop-other' }, 'Not in your collection'),
+        h('p', { class: 'muted' }, 'Look up any comic, even from a series you don\u2019t own. Needs a signal.'),
+        h('button', { class: 'btn btn--block shop-find', type: 'button', onclick: () => choose(other(q)) }, searchIcon(), h('span', {}, `Look up \u201c${q}\u201d`)),
       );
     };
     input.addEventListener('input', fill);
+    // Search on the keyboard: straight on when there is only one way to go, otherwise put the keyboard away.
+    input.addEventListener('keydown', (e) => {
+      const q = input.value.trim();
+      if (e.key !== 'Enter' || !q) return;
+      if (searchSeries(list, q).length) input.blur();
+      else choose(other(q));
+    });
     fill();
     pane.replaceChildren(
       h(
