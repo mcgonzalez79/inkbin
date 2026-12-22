@@ -7,14 +7,17 @@ const MAX = 5;
 const DOUBLE = 2.5;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
-/** Makes a cover open full size when tapped. */
-export function zoomable(img: HTMLElement, title: string): HTMLElement {
+/** Makes a cover open full size when tapped. onToggle hears when that opens and closes. */
+export function zoomable(img: HTMLElement, title: string, onToggle?: (open: boolean) => void): HTMLElement {
   if (!(img instanceof HTMLImageElement)) return img;
   img.classList.add('cover--zoom');
   img.tabIndex = 0;
   img.setAttribute('role', 'button');
   img.setAttribute('aria-label', `See the cover of ${title} full size`);
-  const open = () => openCover(img.currentSrc || img.src, title);
+  const open = () => {
+    onToggle?.(true);
+    openCover(img.currentSrc || img.src, title, () => onToggle?.(false));
+  };
   img.addEventListener('click', open);
   img.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -24,7 +27,7 @@ export function zoomable(img: HTMLElement, title: string): HTMLElement {
   return img;
 }
 
-export function openCover(src: string, title: string) {
+function openCover(src: string, title: string, closed: () => void) {
   const img = h('img', { src, alt: `Cover of ${title}`, draggable: 'false', referrerpolicy: 'no-referrer' }) as HTMLImageElement;
   const stage = h('div', { class: 'cover-stage' }, img);
   const dialog = h('dialog', { class: 'cover-view', 'aria-label': `Cover of ${title}` }) as HTMLDialogElement;
@@ -34,6 +37,7 @@ export function openCover(src: string, title: string) {
     clearTimeout(closing);
     window.removeEventListener('hashchange', close);
     dialog.remove();
+    closed();
   });
   window.addEventListener('hashchange', close);
   img.addEventListener('error', () => stage.replaceChildren(h('p', {}, 'The cover can\u2019t be loaded right now.')));

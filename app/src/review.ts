@@ -5,6 +5,7 @@
 // Goal sheet: steps through series with no collecting goal, with a suggested answer
 // pre-selected and an "Accept all suggestions" button. A goal the owner set is never changed.
 
+import { zoomable } from './cover-view';
 import { editComic, openSheet, thumb, type ComicContext, type ReviewOutcome } from './comic';
 import { h } from './dom';
 import { setGoal, setGoals, signComics } from './library';
@@ -223,7 +224,7 @@ export async function goalSheet({ series, changed, intro, latest }: GoalSheetOpt
       h(
         'div',
         { class: 'card-top goal-top' },
-        thumb(s.cover, 'cover'),
+        zoomable(thumb(s.cover, 'cover'), s.name),
         h(
           'div',
           {},

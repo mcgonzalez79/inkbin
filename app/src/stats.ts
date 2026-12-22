@@ -1,6 +1,7 @@
 // Milestone 8: the stats page (#/stats), the wanted list (#/wanted), the duplicates report
 // (#/duplicates) and the Enter values sheet. No AI: values are the ones the owner types in.
 
+import { zoomable } from './cover-view';
 import { comicTitle, openSheet, thumb } from './comic';
 import { h } from './dom';
 import { addWants, removeWant, signComics, updateCopies, type Library } from './library';
@@ -356,7 +357,7 @@ export async function duplicatesPage(lib: Library, hooks: StatsHooks): Promise<A
         return h(
           'div',
           { class: 'item dupe' },
-          thumb(d.comics[0]),
+          zoomable(thumb(d.comics[0]), comicTitle(d.comics[0])),
           h(
             'div',
             {},
@@ -425,7 +426,7 @@ export async function enterValues({ series, all = false, changed }: ValueSheetOp
       return h(
         'div',
         { class: 'year-row value-row' },
-        thumb(c),
+        zoomable(thumb(c), comicTitle(c)),
         h('div', {}, h('strong', {}, `#${c.issue || '?'}`), meta ? h('div', { class: 'small muted' }, meta) : ''),
         input,
       );

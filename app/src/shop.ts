@@ -313,7 +313,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   };
 
   /** The camera doesn't read while the card is asking something. */
-  const holdCamera = () => camera?.pause(paying || !!closeDetails || current?.state === 'choices');
+  let viewing = false;
+  const holdCamera = () => camera?.pause(paying || viewing || !!closeDetails || current?.state === 'choices');
 
   // ---------------------------------------------------------------- the camera
 
@@ -592,13 +593,16 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     action(e);
   };
 
-  const picture = (src: string | null | undefined, onTap: (() => void) | null = null) => {
+  const picture = (src: string | null | undefined, title: string) => {
     if (!src) return h('div', { class: 'cover cover--none' }, 'No cover');
     const img = h('img', { class: 'cover', src, alt: '', referrerpolicy: 'no-referrer' });
     // With no signal the picture can't load; the words still do.
     img.addEventListener('error', () => img.replaceWith(h('div', { class: 'cover cover--none' }, 'No cover')));
-    if (onTap) img.addEventListener('click', onTap);
-    return img;
+    // Scanning waits while the big picture is open.
+    return zoomable(img, title, (open) => {
+      viewing = open;
+      holdCamera();
+    });
   };
 
   /** Closes the details sheet, while it is open. */
@@ -631,7 +635,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       ];
       const src = (copy && thumbUrl(copy)) || item.cover;
       body.replaceChildren(
-        h('div', { class: 'card-top' }, zoomable(picture(src), name), h('div', {}, h('h2', {}, name))),
+        h('div', { class: 'card-top' }, picture(src, name), h('div', {}, h('h2', {}, name))),
         h('div', { class: 'vrows' }, ...rows.flatMap(([k, val]) => (val ? [h('div', { class: 'vrow' }, h('span', {}, k), h('span', {}, val))] : []))),
         item.credit
           ? h('p', { class: 'credit' }, 'Data from ', h('a', { href: item.credit.url, target: '_blank', rel: 'noopener' }, item.credit.name), item.credit.license ? `, ${item.credit.license}` : '', '.')
@@ -731,7 +735,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         h(
           'div',
           { class: 'shop-about' },
-          item.state === 'checking' || item.state === 'choices' ? '' : picture(own ? thumbUrl(own) : item.cover, details),
+          item.state === 'checking' || item.state === 'choices' ? '' : picture(own ? thumbUrl(own) : item.cover, title),
           h(
             'div',
             {},
