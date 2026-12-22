@@ -1,12 +1,13 @@
 // Tapping a comic you don't have (a missing slot on a series page, or a comic on the Wanted list):
 // look it up, see what it is, then "I have this" or put it on the Wanted list.
 
-import { choiceButton, editComic, nameList, openSheet, sheetHead, type ComicContext } from './comic';
+import { choiceButton, editComic, openSheet, sheetHead, type ComicContext } from './comic';
 import { zoomable } from './cover-view';
+import { issueSections, topFacts } from './details';
 import { h } from './dom';
 import { addWants, issueCover, removeWant, savedIssue } from './library';
 import { runLookup, type Credit, type LookupRequest, type SavedIssue } from './lookup';
-import { creatorLines, sameRun } from './missinginfo';
+import { sameRun } from './missinginfo';
 import { seriesName, type Goal } from './model';
 import { wantRow, type Want } from './tally';
 
@@ -118,20 +119,23 @@ export async function showMissing(m: MissingComic, hooks: MissingHooks) {
     const art = await issueCover(issue);
     const s = issue.series;
     const title = `${s.title}${s.start_year ? ` (${s.start_year})` : ''} #${issue.issue_number}`;
-    const rows: Array<[string, Node | string]> = [];
-    if (issue.cover_date) rows.push(['Cover date', issue.cover_date]);
-    if (s.publisher) rows.push(['Publisher', s.publisher]);
-    if (issue.variant) rows.push(['Variant', issue.variant]);
-    rows.push(...creatorLines(issue.creators));
-    if (issue.characters?.length) rows.push(['Characters', nameList(issue.characters)]);
     body.replaceChildren(
       h(
         'div',
         { class: 'card-top' },
         art ? zoomable(h('img', { class: 'cover', src: art, alt: '', referrerpolicy: 'no-referrer' }), title, issue.cover_image_url) : h('div', { class: 'cover cover--none' }, 'No cover'),
-        h('div', {}, h('h2', {}, title), wantLine),
+        h('div', {}, h('h2', {}, title), topFacts({ coverDate: issue.cover_date, publisher: s.publisher, series: s }), wantLine),
       ),
-      h('div', { class: 'vrows' }, ...rows.map(([k, v]) => h('div', { class: 'vrow' }, h('span', {}, k), h('span', {}, v)))),
+      ...issueSections(
+        issue.creators,
+        [
+          ['Variant', issue.variant],
+          ['Printing', issue.printing > 1 ? String(issue.printing) : ''],
+          ['Genre', issue.genres?.join(', ')],
+        ],
+        issue.characters ?? [],
+        issue.upc,
+      ),
       credit
         ? h('p', { class: 'credit' }, 'Data from ', h('a', { href: credit.url, target: '_blank', rel: 'noopener' }, credit.name), credit.license ? `, ${credit.license}` : '', '.')
         : '',

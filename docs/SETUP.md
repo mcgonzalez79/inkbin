@@ -275,14 +275,18 @@ such a series fails until it runs.
 No migration needed. Tap **Settings** in the header:
 
 - **Colors**: Match my device, Light or Dark. Saved to your account.
+- **Download everything (ZIP)**: the complete backup. One file with the JSON backup, the
+  comics spreadsheet, a boxes spreadsheet (place, notes, label color, value), your own cover
+  photos in both sizes, your settings and a short README. No keys or passwords are in it.
 - **Download a backup (JSON)**: every comic, box and collecting goal, with each
   comic's database ids and details, so it can be restored even if a database issue
-  goes away. Your own cover photos stay in Supabase storage and aren't in the file.
+  goes away. Your own cover photos aren't in this file; the ZIP has them.
 - **Export a spreadsheet (CSV)**: one row per comic. Cells that start with
   `= + - @` get a leading apostrophe so a spreadsheet won't run them as formulas.
-- **Restore from a backup**: adds back any comic from the file that isn't in your
+- **Restore from a backup**: takes the ZIP or the JSON. Adds back any comic from the file that isn't in your
   collection now (matched by comic and the time it was added). It never changes or
-  deletes anything, so running it twice is safe.
+  deletes anything, so running it twice is safe. From the ZIP it also puts back the photos
+  of the comics it adds, and your settings.
 - **Sign out** moved here from the header.
 
 Barcode lookups now pause the whole queue when Metron or Comic Vine says "slow
@@ -420,3 +424,26 @@ Once that key is set, the same workflow runs every Sunday at 09:00 UTC and remov
 day) and stock covers of comics nobody owns or wants (after 30 days). A cover removed this
 way is copied again when someone adds the comic. To stop it, use **Actions → Image upkeep →
 ... → Disable workflow**.
+
+## 14. Quality of life
+
+### Run the quality of life migration
+
+In **SQL Editor**, run `supabase/migrations/20261227000000_quality_of_life.sql` (safe to run
+again). It adds notes, a label color, pinning and a default to boxes, and a key issue mark
+with a reason to comics. Until it runs the app still works, and saving one of these says that
+the database needs the update first.
+
+### What it adds
+
+- **Check comics, Type it in**: covers carry a yellow **Have** sticker (**Have x2** for
+  duplicates) or a green **Want** one, and owned covers are dimmed. **Show** switches between
+  All, Missing and Owned.
+- **Boxes**: notes and a label color under **Edit box**, and a search over names, places,
+  notes and the series inside. **Arrange** moves boxes by their handle or with the arrows; the
+  inbox stays first. **Pin to top** keeps a box right under the inbox. **Put new scans here**,
+  on a pinned box, makes it the one picked for new scans and for Put comics away.
+- **Key issues**: **Mark as key** on a comic, with an optional reason. Keys get a sticker on
+  their cover, a **Key issues** filter and a count in Stats, and Check comics shows them too.
+- **Details** are in sections: cover date, publisher and series beside the cover, then the
+  creative team and comic details, with the other credits folded at the end.

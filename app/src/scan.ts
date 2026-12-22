@@ -6,7 +6,7 @@ import { describeBarcode, parseComicBarcode } from './barcode';
 import { beeper, cameraProblem, openCamera, type Camera } from './camera';
 import { listBoxes, missingChanges, seriesWithoutGoal, type Box } from './collection';
 import type { HomeAction } from './home';
-import { plural } from './model';
+import { defaultBox, plural } from './model';
 import { warmUpDecoder } from './decoder';
 import { h } from './dom';
 import {
@@ -43,6 +43,8 @@ export async function boxPicker(): Promise<{ el: HTMLElement; value: () => numbe
       h('option', { value: String(b.id) }, `${b.name}${b.type === 'inbox_bin' ? ' (inbox bin)' : ''}${b.location ? `, ${b.location}` : ''}`),
     ),
   ) as HTMLSelectElement;
+  const usual = defaultBox(boxes);
+  if (usual) select.value = String(usual.id);
   return {
     el: h('label', { class: 'field' }, h('span', {}, 'Scan into'), select),
     value: () => Number(select.value) || null,

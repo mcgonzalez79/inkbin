@@ -30,6 +30,8 @@ export interface StatsHooks {
   openComic: (c: Comic) => void;
   openSeries: (s: Series) => void;
   openYears: (list: Series[]) => void;
+  /** Shows the comics marked as key issues. */
+  openKeys: () => void;
   /** Looks up a comic you don't have (a gap in a full run, or a picked comic). */
   openMissing?: (issue: string, series: Series | null, want?: Want) => void;
   /** Reloads the collection after values are saved. */
@@ -88,6 +90,7 @@ export function statsPage(lib: Library, hooks: StatsHooks): Array<Node | string>
     row('Series', String(t.series)),
     row('Average value', t.valued ? h('span', {}, price(t.average), h('small', {}, `across ${plural(t.valued, 'comic')} with a value`)) : '\u2013'),
     row('Most valuable', comic(t.mostValuable, t.mostValuable ? price(t.mostValuable.value) : '')),
+    row('Key issues', t.keys ? link(plural(t.keys, 'comic'), hooks.openKeys) : 'None marked yet'),
     row(
       'Wanted',
       link(

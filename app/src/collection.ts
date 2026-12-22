@@ -7,12 +7,19 @@ import { supabase } from './supabase';
 
 export type { Box };
 const BOX_COLUMNS = 'id, name, type, location, sort_order';
+/** Since milestone 10.8. Boxes load without them until its migration runs. */
+const BOX_DETAILS = 'notes, label_color, pinned, is_default';
+
+/** What to say when saving something needs the milestone 10.8 migration. */
+export const needsUpdate = (what: string) => `${what} needs a database update first (supabase/migrations/20261227000000_quality_of_life.sql).`;
 
 /** The owner's boxes, inbox bin first. Makes the inbox bin if it is somehow missing. */
 export async function listBoxes(): Promise<Box[]> {
-  const { data, error } = await supabase!.from('boxes').select(BOX_COLUMNS).order('sort_order').order('id');
+  const load = (columns: string) => supabase!.from('boxes').select(columns).order('sort_order').order('id');
+  let { data, error } = await load(`${BOX_COLUMNS}, ${BOX_DETAILS}`);
+  if (error && /notes|label_color|pinned|is_default/.test(error.message)) ({ data, error } = await load(BOX_COLUMNS));
   if (error) throw new Error(`Could not load your boxes: ${error.message}`);
-  const boxes = (data ?? []) as Box[];
+  const boxes = (data ?? []) as unknown as Box[];
   if (!boxes.some((b) => b.type === 'inbox_bin')) {
     const { data: inbox, error: made } = await supabase!
       .from('boxes')

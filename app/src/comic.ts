@@ -1,10 +1,14 @@
 // The read-only issue card, and the edit sheet behind its Edit button (also used for Add by hand).
 
 import { zoomable } from './cover-view';
+import { detailSection, issueSections, topFacts, type Fact } from './details';
 import { h } from './dom';
+import { keyFields, keySticker } from './key';
 import { showMessage, showUndo } from './undo';
 import {
   addOwnPhoto,
+  issueCreators,
+  saveKey,
   deleteComic,
   deleteWithUndo,
   linkFromComic,
@@ -100,25 +104,6 @@ export function sheetHead(close: () => void, ...buttons: Node[]): HTMLElement {
   );
 }
 
-/** A long list of names: the first few, then a Show all button. */
-export function nameList(names: string[], first = 8): Node {
-  const all = names.join(', ');
-  if (names.length <= first + 2) return document.createTextNode(all);
-  const span = h('span', {}, `${names.slice(0, first).join(', ')}\u2026 `);
-  span.append(
-    h(
-      'button',
-      {
-        class: 'linkish show-all',
-        type: 'button',
-        onclick: () => span.replaceChildren(all),
-      },
-      `Show all ${names.length}`,
-    ),
-  );
-  return span;
-}
-
 /** Deletes comics (and, with a series, its goal and wanted picks), then offers Undo. */
 export async function deleteAndOffer(comics: Comic[], ctx: Pick<ComicContext, 'changed'>, what: string, series?: Pick<Series, 'key' | 'seriesId'>) {
   const deleted = await deleteWithUndo(
@@ -156,11 +141,8 @@ export interface ComicContext {
 export async function showComic(c: Comic, ctx: ComicContext) {
   await signComics([c]);
   const { dialog, close } = openSheet(comicTitle(c), { swipe: true });
-  const row = (label: string, value: Node | string, note?: string) =>
-    h('div', { class: 'vrow' }, h('span', {}, label), h('span', {}, value, note ? h('small', {}, note) : ''));
-
   // Where it is comes first: that's what a quick look is usually for.
-  const rows: HTMLElement[] = [];
+  const rows: Array<HTMLElement | Fact> = [];
   const boxes = ctx.boxes?.() ?? [];
   const inBox = boxes.find((b) => b.id === boxIdOf(c, boxes));
   if (inBox) {
@@ -196,17 +178,27 @@ export async function showComic(c: Comic, ctx: ComicContext) {
       ),
     );
   }
-  rows.push(row('Year', c.year ? String(c.year) : '\u2013', yearNote(c)));
-  if (c.coverDate) rows.push(row('Cover date', c.coverDate));
-  const add = (label: string, value: string | Node) => value && rows.push(row(label, value));
-  add('Publisher', c.publisher);
-  add('Variant', c.variant);
-  add('Genre', c.genres.join(', '));
-  if (c.characters.length) add('Characters', nameList(c.characters));
-  add('Condition', c.condition);
-  add('Estimated value', c.value ? money(c.value) : '');
-  add('Price paid', c.paid === null ? '' : paidPrice(c.paid));
-  add('Notes', c.notes);
+  rows.push(
+    ['Condition', c.condition],
+    ['Estimated value', c.value ? money(c.value) : ''],
+    ['Price paid', c.paid === null ? '' : paidPrice(c.paid)],
+    ['Notes', c.notes],
+  );
+  const about = h('div', {});
+  const fillAbout = (creators: SavedIssue['creators']) =>
+    about.replaceChildren(
+      ...issueSections(
+        creators,
+        [
+          ['Year', c.year ? String(c.year) : '\u2013', yearNote(c)],
+          ['Variant', c.variant],
+          ['Genre', c.genres.join(', ')],
+        ],
+        c.characters,
+        c.upc,
+      ),
+    );
+  fillAbout([]);
 
   const photoNote = h('p', { class: 'muted small', role: 'status' });
   const file = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true }) as HTMLInputElement;
@@ -289,6 +281,8 @@ export async function showComic(c: Comic, ctx: ComicContext) {
         'div',
         {},
         h('h2', {}, comicTitle(c)),
+        c.isKey ? h('p', { class: 'key-line' }, keySticker(), c.keyReason ? ` ${c.keyReason}` : '') : '',
+        topFacts({ coverDate: c.coverDate, publisher: c.publisher, series: c.db }),
         c.needsReview
           ? h(
               'div',
@@ -299,20 +293,85 @@ export async function showComic(c: Comic, ctx: ComicContext) {
           : yearVerified(c)
             ? ''
             : h('p', { class: 'note note--look' }, h('strong', {}, 'Year to check. '), 'Compare it with the year printed in the comic, then tap Edit to confirm or correct it.'),
-        c.ownPhoto
-          ? ''
-          : h(
-              'button',
-              { class: 'btn btn--small', type: 'button', onclick: () => file.click() },
-              'Add my own photo',
-            ),
+        h(
+          'div',
+          { class: 'card-buttons' },
+          c.ownPhoto
+            ? ''
+            : h(
+                'button',
+                { class: 'btn btn--small', type: 'button', onclick: () => file.click() },
+                'Add my own photo',
+              ),
+          h(
+            'button',
+            {
+              class: 'btn btn--small',
+              type: 'button',
+              onclick: () => {
+                close();
+                keySheet(ctx.find(c.id) ?? c, ctx);
+              },
+            },
+            c.isKey ? 'Edit key' : 'Mark as key',
+          ),
+        ),
         file,
         photoNote,
       ),
     ),
-    h('div', { class: 'vrows' }, ...rows),
+    detailSection('Your copy', rows),
+    about,
   );
   dialog.showModal();
+  // Who made it is in the database, not in the loaded collection.
+  if (c.issueId && navigator.onLine) {
+    void issueCreators(c.issueId)
+      .then((creators) => creators.length && dialog.open && fillAbout(creators))
+      .catch(() => undefined);
+  }
+}
+
+/** Marks a comic as a key issue with a short reason, or takes the mark off. Goes back to its card. */
+function keySheet(c: Comic, ctx: ComicContext) {
+  const { dialog, close } = openSheet(`Key issue: ${comicTitle(c)}`);
+  const key = keyFields(c, true);
+  const save = h('button', { class: 'btn btn--primary', type: 'submit' }, 'Save') as HTMLButtonElement;
+  const error = h('p', { class: 'error', role: 'alert' });
+  error.hidden = true;
+  const back = () => {
+    close();
+    void showComic(ctx.find(c.id) ?? c, ctx);
+  };
+  dialog.append(
+    h(
+      'form',
+      {
+        class: 'edit-form',
+        onsubmit: async (e: Event) => {
+          e.preventDefault();
+          save.disabled = true;
+          error.hidden = true;
+          try {
+            await saveKey(c, key.value());
+            await ctx.changed();
+            back();
+          } catch (err) {
+            error.textContent = err instanceof Error ? err.message : 'Could not save it.';
+            error.hidden = false;
+            save.disabled = false;
+          }
+        },
+      },
+      h('h2', {}, comicTitle(c)),
+      h('p', { class: 'muted small' }, 'A key issue gets a sticker on its cover, and you can filter by it.'),
+      key.el,
+      error,
+      h('div', { class: 'row' }, save, h('button', { class: 'btn', type: 'button', onclick: back }, 'Cancel')),
+    ),
+  );
+  dialog.showModal();
+  key.focus();
 }
 
 // ---------------------------------------------------------------- the edit sheet
@@ -351,13 +410,36 @@ interface ReviewNote {
   choices?: Array<{ source: Candidate['source']; id: number; label: string; image: string | null }>;
 }
 
-export function choiceButton(image: string | null, title: string, sub: string, onclick: () => void) {
+/** What the stickers on a cover say. */
+export interface Marks {
+  have: number;
+  want: boolean;
+  key: boolean;
+}
+
+function stickers(m: Marks | undefined): Node | string {
+  if (!m || (!m.have && !m.want && !m.key)) return '';
+  return h(
+    'span',
+    { class: 'marks' },
+    m.have ? h('b', { class: 'mark mark--have' }, `Have${m.have > 1 ? ` \u00d7${m.have}` : ''}`) : '',
+    m.want ? h('b', { class: 'mark mark--want' }, 'Want') : '',
+    m.key ? keySticker() : '',
+  );
+}
+
+export function choiceButton(image: string | null, title: string, sub: string, onclick: () => void, marks?: Marks) {
   return h(
     'button',
-    { class: 'choice', type: 'button', onclick },
-    image
-      ? h('img', { class: 'cover', src: image, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' })
-      : h('div', { class: 'cover cover--none' }, 'No cover'),
+    { class: `choice${marks?.have ? ' choice--have' : ''}`, type: 'button', onclick },
+    h(
+      'span',
+      { class: 'choice-art' },
+      image
+        ? h('img', { class: 'cover', src: image, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' })
+        : h('span', { class: 'cover cover--none' }, 'No cover'),
+      stickers(marks),
+    ),
     h('span', { class: 'choice-title' }, title),
     sub ? h('span', { class: 'muted' }, sub) : '',
   );
@@ -427,6 +509,8 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
   const startBox = c ? boxIdOf(c, boxList) : (boxList.find((b) => b.type === 'inbox_bin')?.id ?? null);
   if (startBox !== null) boxSelect.value = String(startBox);
   const boxField = boxList.length > 1 ? h('label', { class: 'field' }, h('span', {}, 'Box'), boxSelect) : '';
+
+  const key = keyFields(c);
 
   const cover = h('div', { class: 'edit-cover' }, zoomable(thumb(c, 'cover'), c ? comicTitle(c) : 'this comic', c ? () => fullUrl(c) : null));
   const lookupArea = h('div', { class: 'lookup-area', 'aria-live': 'polite' });
@@ -636,11 +720,13 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
         message.hidden = true;
         try {
           const chosen = boxList.length > 1 ? Number(boxSelect.value) || null : null;
+          const k = key.value();
           const id = await saveComic({
             comic: c,
             fields: values(),
             issue: linked,
             yearChecked: yearChecked.checked,
+            key: k.on === !!c?.isKey && k.reason === (c?.keyReason ?? '') ? undefined : k,
             boxId: chosen !== null && chosen !== startBox ? chosen : !c ? chosen : null,
           });
           if (review) outcome = 'confirmed';
@@ -676,6 +762,7 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
     ...fields.slice(0, 5).flat(),
     yearBox,
     ...fields.slice(5).flat(),
+    key.el,
     boxField,
     message,
     review

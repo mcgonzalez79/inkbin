@@ -1,7 +1,8 @@
 // Loading and saving the owner's collection for the core screens. Runs on the phone under
 // row-level security, so every query only ever sees the signed-in user's rows.
 
-import { listBoxes, paidError } from './collection';
+import { listBoxes, needsUpdate, paidError } from './collection';
+import type { KeyChoice } from './key';
 import type { SavedIssue } from './lookup';
 import {
   detailsWithRun,
@@ -23,6 +24,7 @@ import {
   type Goal,
   type GoalRow,
   type IssueRow,
+  type LabelColor,
   type Series,
 } from './model';
 import { CACHE_SECONDS, largePhoto, photoFiles, photoNames, shrinkPhoto } from './photo';
@@ -35,8 +37,18 @@ const COPY_COLUMNS =
   'issue:issues (id, series_id, issue_number, cover_date, year, variant, printing, genres, characters, cover_image_url, ' +
   'cover_path, variant_art_missing, upc, series:series (id, title, run, publisher, start_year, end_year, total_issues))';
 
-/** False once we learn the price_paid column isn't there (its migration hasn't been run). */
-let hasPaid = true;
+/** Columns added after the first release. One is left out once we learn its migration hasn't been run. */
+let extraColumns = ['price_paid', 'is_key', 'key_reason'];
+
+/** Loads copies with every column there is: asks again without a newer one the database doesn't have. */
+export async function withExtraColumns<T extends { error: { message: string } | null }>(load: (extra: string) => PromiseLike<T>): Promise<T> {
+  for (;;) {
+    const r = await load(extraColumns.map((c) => `${c}, `).join(''));
+    const absent = r.error && extraColumns.find((c) => r.error!.message.includes(c));
+    if (!absent) return r;
+    extraColumns = extraColumns.filter((c) => c !== absent);
+  }
+}
 
 export interface Library {
   comics: Comic[];
@@ -54,17 +66,13 @@ export interface Library {
 export async function loadLibrary(): Promise<Library> {
   const rows: CopyRow[] = [];
   for (let from = 0; ; from += 1000) {
-    const page = () =>
+    const { data, error } = await withExtraColumns((extra) =>
       supabase!
         .from('copies')
-        .select(hasPaid ? `price_paid, ${COPY_COLUMNS}` : COPY_COLUMNS)
+        .select(`${extra}${COPY_COLUMNS}`)
         .order('id')
-        .range(from, from + 999);
-    let { data, error } = await page();
-    if (error && hasPaid && /price_paid/.test(error.message)) {
-      hasPaid = false;
-      ({ data, error } = await page());
-    }
+        .range(from, from + 999),
+    );
     if (error) throw new Error(`Could not load your comics: ${error.message}`);
     rows.push(...((data ?? []) as unknown as CopyRow[]));
     if (!data || data.length < 1000) break;
@@ -327,6 +335,8 @@ export interface SaveInput {
   yearChecked: boolean;
   /** The box it goes in; null leaves an existing comic where it is and puts a new one in the inbox bin. */
   boxId?: number | null;
+  /** The key issue mark, when it changed. */
+  key?: KeyChoice;
 }
 
 /** A saved comic is confirmed, so the scan's review notes (why, and the choices it found) go. The barcode stays. */
@@ -336,8 +346,23 @@ function confirmedDetails(m: Record<string, unknown> | null): Record<string, unk
   return Object.keys(rest).length ? rest : null;
 }
 
+const keyRow = (k: KeyChoice) => ({ is_key: k.on, key_reason: k.reason || null });
+const keyError = (message?: string) => (/is_key|key_reason/.test(message ?? '') ? needsUpdate('Marking key issues') : null);
+
+/** Marks a comic as a key issue, or takes the mark off. */
+export async function saveKey(c: Comic, key: KeyChoice) {
+  const { error } = await supabase!.from('copies').update(keyRow(key)).eq('id', c.id);
+  if (error) throw new Error(keyError(error.message) ?? `Could not save it: ${error.message}`);
+}
+
+/** Who made a saved issue, for the issue card. */
+export async function issueCreators(issueId: number): Promise<SavedIssue['creators']> {
+  const { data } = await supabase!.from('issues').select('creators').eq('id', issueId).maybeSingle();
+  return ((data as { creators?: SavedIssue['creators'] } | null)?.creators ?? []) as SavedIssue['creators'];
+}
+
 /** Saves the edit sheet. Returns the copy's id. */
-export async function saveComic({ comic, fields, issue, yearChecked, boxId }: SaveInput): Promise<number> {
+export async function saveComic({ comic, fields, issue, yearChecked, boxId, key }: SaveInput): Promise<number> {
   const db = issue?.fields ?? null;
   const before = comic ? formFields(comic) : null;
   const value = parseValue(fields.value);
@@ -352,6 +377,7 @@ export async function saveComic({ comic, fields, issue, yearChecked, boxId }: Sa
     needs_review: false,
   };
   if (boxId) row.box_id = boxId;
+  if (key) Object.assign(row, keyRow(key));
   if (fields.paid.trim() !== (before?.paid ?? '')) row.price_paid = parseValue(fields.paid);
   if (!row.issue_id && !row.manual_details) throw new Error('Type at least a series or an issue number.');
   if (!before || before.condition !== fields.condition.trim()) row.condition_source = row.condition ? 'owner' : null;
@@ -365,7 +391,7 @@ export async function saveComic({ comic, fields, issue, yearChecked, boxId }: Sa
   let id = comic?.id;
   if (id) {
     const { error } = await supabase!.from('copies').update(row).eq('id', id);
-    if (error) throw new Error(paidError(error.message) ?? `Could not save the comic: ${error.message}`);
+    if (error) throw new Error(paidError(error.message) ?? keyError(error.message) ?? `Could not save the comic: ${error.message}`);
   } else {
     const inbox = boxId ? null : (await listBoxes())[0];
     const { data, error } = await supabase!
@@ -373,7 +399,7 @@ export async function saveComic({ comic, fields, issue, yearChecked, boxId }: Sa
       .insert({ box_id: inbox?.id ?? null, ...row })
       .select('id')
       .single();
-    if (error || !data) throw new Error(paidError(error?.message) ?? `Could not save the comic: ${error?.message}`);
+    if (error || !data) throw new Error(paidError(error?.message) ?? keyError(error?.message) ?? `Could not save the comic: ${error?.message}`);
     id = data.id as number;
   }
   if (issue) {
@@ -437,7 +463,16 @@ export interface BoxInput {
   name: string;
   type: BoxType;
   location: string;
+  notes?: string;
+  color?: LabelColor | null;
 }
+
+const boxError = (message: string) => (/notes|label_color|pinned|is_default/.test(message) && /column/.test(message) ? needsUpdate('Saving box notes, colors and pins') : null);
+/** Only what was filled in, so a plain box still saves before the migration runs. */
+const boxDetails = (input: BoxInput, before?: Box) => ({
+  ...((input.notes ?? '').trim() === (before?.notes ?? '') ? {} : { notes: (input.notes ?? '').trim() || null }),
+  ...((input.color ?? null) === (before?.label_color ?? null) ? {} : { label_color: input.color ?? null }),
+});
 
 /** Box names must differ, because a restore from a backup finds boxes by name. */
 function checkName(name: string, boxes: Box[], self?: number) {
@@ -456,10 +491,10 @@ export async function createBox(input: BoxInput, boxes: Box[]): Promise<number> 
   const last = Math.max(0, ...boxes.map((b) => b.sort_order));
   const { data, error } = await supabase!
     .from('boxes')
-    .insert({ name, type: input.type, location: input.location.trim() || null, sort_order: last + 1 })
+    .insert({ name, type: input.type, location: input.location.trim() || null, sort_order: last + 1, ...boxDetails(input) })
     .select('id')
     .single();
-  if (error || !data) throw new Error(`Could not make the box: ${error?.message}`);
+  if (error || !data) throw new Error(boxError(error?.message ?? '') ?? `Could not make the box: ${error?.message}`);
   return data.id as number;
 }
 
@@ -469,9 +504,23 @@ export async function updateBox(box: Box, input: BoxInput, boxes: Box[]) {
   const type = box.type === 'inbox_bin' ? 'inbox_bin' : input.type === 'inbox_bin' ? box.type : input.type;
   const { error } = await supabase!
     .from('boxes')
-    .update({ name, type, location: input.location.trim() || null })
+    .update({ name, type, location: input.location.trim() || null, ...boxDetails(input, box) })
     .eq('id', box.id);
-  if (error) throw new Error(`Could not save the box: ${error.message}`);
+  if (error) throw new Error(boxError(error.message) ?? `Could not save the box: ${error.message}`);
+}
+
+/** Pins a box under the inbox bin, or unpins it. An unpinned box stops taking new comics. */
+export async function pinBox(box: Box, pinned: boolean) {
+  const { error } = await supabase!.from('boxes').update(pinned ? { pinned } : { pinned, is_default: false }).eq('id', box.id);
+  if (error) throw new Error(boxError(error.message) ?? `Could not save it: ${error.message}`);
+}
+
+/** Makes a box the one new scans go into, or puts that back to the inbox bin. */
+export async function setDefaultBox(box: Box, on: boolean) {
+  // One at a time: the last one first, or the database refuses the second.
+  const off = await supabase!.from('boxes').update({ is_default: false }).eq('is_default', true);
+  const { error } = off.error || !on ? off : await supabase!.from('boxes').update({ is_default: true, pinned: true }).eq('id', box.id);
+  if (error) throw new Error(boxError(error.message) ?? `Could not save it: ${error.message}`);
 }
 
 /** Removes a box. Its comics go back to the inbox bin first, so none are left without a box. */
