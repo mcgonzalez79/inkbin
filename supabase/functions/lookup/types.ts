@@ -8,7 +8,7 @@ export interface LookupRequest {
   issue?: string;
   /** Run: a start year ("1968") or a volume number ("2"). */
   run?: string;
-  /** Cover year. */
+  /** Cover year ("1974") or a range of them ("1974-1980"). */
   year?: string;
   publisher?: string;
   /** A short search such as "hulk 181". */
@@ -26,6 +26,8 @@ export interface SearchQuery {
   runYear?: number;
   runVolume?: number;
   year?: number;
+  /** Last cover year, when a range was asked for. */
+  yearTo?: number;
   publisher?: string;
 }
 
@@ -129,8 +131,8 @@ export interface Credit {
 
 export type LookupResponse =
   | { status: 'match'; source: Source; issue: SavedIssue; credit: Credit }
-  | { status: 'choices'; source: Source; choices: Candidate[]; total: number; credit: Credit; /** Send back with the pick. */ upc?: string }
-  | { status: 'none'; searched: Source[]; message: string }
+  | { status: 'choices'; source: Source; choices: Candidate[]; total: number; credit: Credit; /** Send back with the pick. */ upc?: string; /** Not every match could be checked, so some may be missing. */ partial?: boolean }
+  | { status: 'none'; searched: Source[]; message: string; partial?: boolean }
   | { status: 'rate_limited'; source: Source; retryAfter: number; message: string }
   | { status: 'demo_limit'; message: string }
   | { status: 'error'; message: string };
@@ -179,7 +181,7 @@ export interface RateLimit {
 /** What each database adapter can do. */
 export interface Provider {
   source: Source;
-  search(q: SearchQuery): Promise<{ candidates: Candidate[]; total: number }>;
+  search(q: SearchQuery): Promise<{ candidates: Candidate[]; total: number; partial?: boolean }>;
   searchUpc?(upc: string): Promise<{ candidates: Candidate[]; total: number }>;
   getIssue(id: number, upc?: string): Promise<IssueDetail>;
 }

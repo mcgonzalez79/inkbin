@@ -40,6 +40,18 @@ Deno.test('typed fields become a query', () => {
   assertEquals(typeof toSearchQuery({ series: 'X-Men' }), 'string');
 });
 
+Deno.test('a cover year can be a range', () => {
+  const years = (year: string) => {
+    const q = toSearchQuery({ series: 'Hulk', issue: '1', year });
+    return typeof q === 'string' ? q : [q.year, q.yearTo];
+  };
+  assertEquals(years('1974'), [1974, undefined]);
+  assertEquals(years('1974-1980'), [1974, 1980]);
+  assertEquals(years('1980 \u2013 1974'), [1974, 1980]);
+  assertEquals(years('1974-1974'), [1974, undefined]);
+  assertEquals(years('74-80'), [undefined, undefined]);
+});
+
 Deno.test('barcodes keep 12 or 17 digits', () => {
   assertEquals(normalizeUpc('7 59606 08954 7 00111'), '75960608954700111');
   assertEquals(normalizeUpc('759606089547'), '759606089547');
@@ -159,6 +171,22 @@ Deno.test('Metron: a common name reads further pages, and keeps what it has if o
   assertEquals([all.candidates.length, all.total], [6, 9]);
   const some = await metronProvider(pages('3'), 'u', 'p').search({ series: 'hulk', issue: '1' });
   assertEquals([some.candidates.length, some.total], [4, 9]);
+});
+
+Deno.test('Metron: a short range asks year by year; a long one reads every year and keeps the ones in it', async () => {
+  const asked: (string | null)[] = [];
+  const fetcher: Fetcher = (url) => {
+    const year = url.searchParams.get('cover_year');
+    asked.push(year);
+    if (year) return Promise.resolve({ count: 1, results: [listItem(Number(year), Number(year))] });
+    if (url.searchParams.get('page')) return Promise.resolve({ count: 9, results: [] });
+    return Promise.resolve({ count: 9, results: [1962, 1974, 1980, 1999].map((y) => listItem(y, y)) });
+  };
+  const metron = metronProvider(fetcher, 'u', 'p');
+  const short = await metron.search({ series: 'hulk', issue: '1', year: 1974, yearTo: 1976 });
+  assertEquals([asked, short.total], [['1974', '1975', '1976'], 3]);
+  const long = await metron.search({ series: 'hulk', issue: '1', year: 1970, yearTo: 1985 });
+  assertEquals([long.candidates.map((c) => c.id), long.total, long.partial], [[1974, 1980], 2, true]);
 });
 
 Deno.test('Metron: a variant barcode picks the variant cover', async () => {

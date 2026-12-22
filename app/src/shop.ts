@@ -147,7 +147,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   const offline = h('span', { class: 'shop-offline', role: 'status' }, 'No signal');
   offline.hidden = true;
-  /** The slim bar over the number pad, which needs the room. Other pages have the app's header, and the camera its own buttons. */
+  /** The slim bar over Type it in, which needs the room. Other pages have the app's header, and the camera its own buttons. */
   const top = h('header', { class: 'shop-top' });
   const pane = h('div', { class: 'shop-pane' });
   const card = h('section', { class: 'shop-card', 'aria-live': 'polite' });
@@ -174,7 +174,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   /** Goes to a page, with an address of its own so the back gesture returns from it. */
   const open = (t: Tab) => {
-    // The camera and the number pad take each other's place, so going back never turns the camera on.
+    // The camera and Type it in take each other's place, so going back never turns the camera on.
     if (tab === 'scan' || tab === 'type') history.replaceState(history.state, '', `${SHOP}/${t}`);
     else if (t !== tab) history.pushState({ fromShop: true }, '', `${SHOP}/${t}`);
     go(t);
@@ -433,7 +433,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     if (pick && item.choices && r.status !== 'match' && r.status !== 'choices') {
       // The matches are still there to pick from.
       item.state = 'choices';
-      item.message = r.status === 'none' && narrow ? `Nothing matches ${[narrow.publisher, narrow.year].filter(Boolean).join(', ')}.` : r.status === 'error' && r.transient ? NO_SIGNAL : r.message;
+      item.message = r.status === 'none' ? `Nothing matches that.${r.partial ? ' Some may have been missed, so try a shorter range of years.' : ' Change it, or clear it to see them all.'}` : r.status === 'error' && r.transient ? NO_SIGNAL : r.message;
       saveTrip();
       if (current === item) drawCard();
       return;
@@ -459,6 +459,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         }
         delete item.choices;
         delete item.choiceTotal;
+        delete item.choicePartial;
         delete item.narrow;
         delete item.unverified;
         item.state = 'known';
@@ -476,6 +477,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         else {
           item.choices = r.choices;
           item.choiceTotal = r.total;
+          if (r.partial) item.choicePartial = true;
+          else delete item.choicePartial;
           if (narrow) item.narrow = narrow;
           else delete item.narrow;
           item.state = 'choices';
@@ -737,17 +740,27 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     // Nothing to decide until the answer is in.
     if (item.state === 'checking' && !v) return document.createTextNode('');
     if (item.state === 'choices') {
+      // Rare: a comic no database lists. It can still be bought or wanted.
       return h(
-        'div',
-        { class: 'shop-buttons' },
-        button('None of these', () => {
-          item.state = item.subject ? 'known' : 'unknown';
-          item.message = item.subject ? 'None of the matches was it. You can still keep it as you typed it.' : 'None of the matches was it.';
-          saveTrip();
-          changedAt = Date.now();
-          drawCard();
-          holdCamera();
-        }),
+        'p',
+        { class: 'choices-none' },
+        'Not listed? ',
+        h(
+          'button',
+          {
+            class: 'linkish',
+            type: 'button',
+            onclick: tap(() => {
+              item.state = item.subject ? 'known' : 'unknown';
+              item.message = item.subject ? 'Not matched to a comic database. You can still save it as you typed it.' : 'Not matched to a comic database.';
+              saveTrip();
+              changedAt = Date.now();
+              drawCard();
+              holdCamera();
+            }),
+          },
+          item.subject ? 'Keep it as you typed it' : 'Keep it anyway',
+        ),
       );
     }
 
@@ -799,7 +812,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       );
       if (item.state === 'waiting') out.push(button('Try again', () => void (checking(item), identify(item))));
     }
-    // After "None of these", in case it was there after all.
+    // After "Not listed?", in case it was there after all.
     if (item.choices) {
       out.push(
         button('See the matches again', () => {
@@ -820,7 +833,9 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const here = item.choices!.length;
     const total = Math.max(item.choiceTotal ?? here, here);
     const showing = Math.min(choicesShown, here);
-    if (total <= showing) return document.createTextNode('');
+    if (total <= showing) {
+      return item.choicePartial ? h('p', { class: 'muted small' }, 'There may be more. Try a shorter range of years.') : document.createTextNode('');
+    }
     return h(
       'div',
       { class: 'choices-more' },
@@ -843,46 +858,68 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     );
   }
 
-  /** Above the matches of a typed name: an optional year or publisher, for names like Hulk or Batman. */
+  /** Above the matches of a typed name: another number, some years or a publisher, for names like Hulk or Batman. */
   function narrowForm(item: TripItem): Node | string {
     const s = item.subject;
     if (item.digits || !s || (!item.narrow && (item.choiceTotal ?? item.choices!.length) <= CHOICES)) return '';
-    const field = (label: string, value: string, attrs: Record<string, string>) => {
+    const box = (value: string, attrs: Record<string, string>) => {
       const input = h('input', { autocomplete: 'off', enterkeyhint: 'search', ...attrs }) as HTMLInputElement;
       input.value = value;
-      return { input, node: h('label', { class: 'field' }, h('span', {}, label), input) };
+      return input;
     };
-    const year = field('Year on the cover', item.narrow?.year ?? '', { inputmode: 'numeric', maxlength: '4', placeholder: '1974' });
-    const publisher = field('Publisher', item.narrow?.publisher ?? '', { placeholder: 'Marvel' });
-    const again = (narrow?: TripItem['narrow']) => {
+    const number = box(s.issue, { maxlength: '20' });
+    const publisher = box(item.narrow?.publisher ?? '', { placeholder: 'Marvel' });
+    const from = box(item.narrow?.from ?? '', { inputmode: 'numeric', maxlength: '4', placeholder: '1974', 'aria-label': 'Year on the cover' });
+    const to = box(item.narrow?.to ?? '', { inputmode: 'numeric', maxlength: '4', placeholder: '1980', 'aria-label': 'Last year, for a range' });
+    const again = async (issue: string, narrow?: TripItem['narrow']) => {
+      item.subject = { ...s, issue };
       checking(item);
-      void identify(item, { series: s.title, issue: s.issue, run: s.run, publisher: narrow?.publisher || s.publisher, year: narrow?.year }, narrow);
+      const year = narrow?.to ? `${narrow.from || '1900'}-${narrow.to}` : narrow?.from;
+      await identify(item, { series: s.title, issue, run: s.run, publisher: narrow?.publisher || s.publisher, year }, narrow);
+      // Nothing found: the matches still showing are for the number before.
+      if (item.state === 'choices' && item.message && issue !== s.issue) {
+        item.subject = s;
+        saveTrip();
+        if (current === item) drawCard();
+      }
     };
     const problem = h('p', { class: 'error', role: 'alert', hidden: '' });
     return h(
       'details',
-      { class: 'narrow', ...(item.narrow ? { open: '' } : {}) },
+      { class: 'narrow', ...(item.narrow || item.message ? { open: '' } : {}) },
       h('summary', {}, 'Narrow it down'),
       h(
         'form',
         {
           onsubmit: (e: Event) => {
             e.preventDefault();
-            const narrow = { year: year.input.value.trim(), publisher: publisher.input.value.trim() };
-            problem.hidden = !narrow.year || /^\d{4}$/.test(narrow.year);
-            problem.textContent = 'Type the year with 4 digits, like 1974.';
+            const narrow = { from: from.value.trim(), to: to.value.trim(), publisher: publisher.value.trim() };
+            const issue = number.value.trim().replace(/^#\s*/, '');
+            problem.textContent = !issue
+              ? 'Type the issue number.'
+              : [narrow.from, narrow.to].some((y) => y && !/^\d{4}$/.test(y))
+                ? 'Type years with 4 digits, like 1974.'
+                : '';
+            problem.hidden = !problem.textContent;
             if (!problem.hidden) return;
-            if (narrow.year || narrow.publisher) again(narrow);
-            else if (item.narrow) again();
+            const any = narrow.from || narrow.to || narrow.publisher;
+            if (any || item.narrow || issue !== s.issue) void again(issue, any ? narrow : undefined);
           },
         },
-        h('div', { class: 'narrow-fields' }, year.node, publisher.node),
+        h(
+          'div',
+          { class: 'narrow-fields' },
+          h('label', { class: 'field' }, h('span', {}, 'Number'), number),
+          h('label', { class: 'field' }, h('span', {}, 'Publisher'), publisher),
+        ),
+        h('div', { class: 'field', role: 'group', 'aria-label': 'Years on the cover' }, h('span', {}, 'Years on the cover'), h('div', { class: 'narrow-years' }, from, 'to', to)),
+        h('p', { class: 'muted small' }, 'For one year, fill in only the first.'),
         problem,
         h(
           'div',
           { class: 'narrow-buttons' },
           h('button', { class: 'btn btn--small', type: 'submit' }, 'Search again'),
-          item.narrow ? h('button', { class: 'linkish', type: 'button', onclick: () => again() }, 'Clear') : '',
+          item.narrow ? h('button', { class: 'linkish', type: 'button', onclick: () => void again(s.issue) }, 'Clear') : '',
         ),
       ),
     );
@@ -994,24 +1031,22 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     if (current === item) drawCard();
   }
 
-  // ---------------------------------------------------------------- Type it in: series, then number
+  // ---------------------------------------------------------------- Type it in: series and number
 
   interface Typed {
     query: string;
     series: PickSeries | null;
     number: string;
-    /** Letters and symbols: a keyboard instead of the number pad. */
-    free: boolean;
+    /** The phone shows its letter keyboard for the number, not the number keys. */
+    letters: boolean;
     /** A scanned barcode this answers for, or empty. */
     digits: string;
   }
-  const blank = (): Typed => ({ query: '', series: null, number: '', free: false, digits: '' });
+  const blank = (): Typed => ({ query: '', series: null, number: '', letters: false, digits: '' });
   let typed = blank();
 
-  const checkTyped = () => {
-    const s = typed.series;
-    const issue = typed.number.trim().replace(/^#/, '');
-    if (!s || !issue) return;
+  const checkTyped = (s: PickSeries) => {
+    const issue = typed.number.trim().replace(/^#\s*/, '');
     const subject: Subject = { seriesKey: s.key || null, seriesId: s.seriesId, title: s.title, run: s.run, publisher: s.publisher, issue, variant: '' };
     checkSubject(subject, typed.digits);
     // Ready for the next one from the same series.
@@ -1036,24 +1071,53 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   const FEW = 4;
 
   function drawType() {
-    if (typed.series) return drawPad(typed.series);
     const list = pickList(shopLib());
-    const typing = !!pane.querySelector('input[type=search]:focus');
-    const input = h('input', { type: 'search', placeholder: 'Type any series', enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', 'aria-label': 'Find the series' }) as HTMLInputElement;
-    input.value = typed.query;
+    const typing = pane.querySelector('input:focus')?.getAttribute('name');
+    const input = h('input', { name: 'series', type: 'search', placeholder: 'Any series', enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false' }) as HTMLInputElement;
+    // The phone's number keys, with a way to the letters for numbers like 1/2 or 1.MU.
+    const number = h('input', { name: 'number', placeholder: '181', maxlength: '20', enterkeyhint: 'go', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', inputmode: typed.letters ? 'text' : 'numeric' }) as HTMLInputElement;
+    number.value = typed.number;
+    const letters = h('button', { class: 'type-letters', type: 'button', 'aria-label': 'Type letters in the number too', 'aria-pressed': String(typed.letters) }, 'Abc');
+    letters.addEventListener('click', () => {
+      typed.letters = !typed.letters;
+      letters.setAttribute('aria-pressed', String(typed.letters));
+      number.setAttribute('inputmode', typed.letters ? 'text' : 'numeric');
+      // The keyboard only changes when the box is entered again.
+      number.blur();
+      number.focus();
+    });
+    const missing = h('p', { class: 'error', role: 'alert', hidden: '' }, 'Type the issue number too.');
+    /** Checks the comic, or asks for the number first. */
+    const check = (s: PickSeries) => {
+      if (typed.number.trim().replace(/^#\s*/, '')) return checkTyped(s);
+      missing.hidden = false;
+      number.focus();
+    };
+    input.value = typed.series ? typed.series.name : typed.query;
     const results = h('div', { class: 'shop-series' });
     const choose = (s: PickSeries) => {
       typed.series = s;
-      drawType();
+      input.value = s.name;
+      fill();
       pane.scrollTop = 0;
+      if (typed.number.trim()) check(s);
+      else number.focus();
     };
     const row = (s: PickSeries, sub: string) =>
       h('button', { class: 'sheet-option', type: 'button', onclick: () => choose(s) }, h('strong', {}, s.name), h('span', { class: 'muted' }, sub));
     const other = (q: string): PickSeries => ({ key: '', name: q, title: q, run: '', publisher: '', seriesId: null, owned: 0, wanted: 0 });
     const fill = () => {
+      const s = typed.series;
+      if (s) {
+        const go = h('button', { class: 'btn btn--primary btn--big btn--block', type: 'button', onclick: () => check(s) }, 'Check it');
+        // The name again, because a long one doesn't fit the box.
+        results.replaceChildren(h('p', { class: 'shop-title' }, s.name), h('p', { class: 'muted' }, [s.publisher, s.owned ? `${s.owned} owned` : '', s.wanted ? `${s.wanted} wanted` : ''].filter(Boolean).join(' \u00b7 ')), go);
+        return;
+      }
       typed.query = input.value;
       const hits = searchSeries(list, input.value);
       const q = input.value.trim();
+      const issue = typed.number.trim().replace(/^#\s*/, '');
       const mine = (s: PickSeries) => row(s, [s.publisher, s.owned ? `${s.owned} owned` : '', s.wanted ? `${s.wanted} wanted` : ''].filter(Boolean).join(' \u00b7 '));
       if (!q) {
         // Before anything is typed: the featured series, and the rest folded away.
@@ -1081,101 +1145,55 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         hits.length ? yours : h('p', { class: 'muted' }, 'None of yours match.'),
         h('h3', { class: 'shop-publisher shop-other' }, 'Not in your collection'),
         h('p', { class: 'muted' }, 'Look up any comic, even from a series you don\u2019t own. Needs a signal.'),
-        h('button', { class: 'btn btn--block shop-find', type: 'button', onclick: () => choose(other(q)) }, searchIcon(), h('span', {}, `Look up \u201c${q}\u201d`)),
+        h('button', { class: 'btn btn--block shop-find', type: 'button', onclick: () => check(other(q)) }, searchIcon(), h('span', {}, `Look up \u201c${q}\u201d${issue ? ` #${issue}` : ''}`)),
       );
     };
-    input.addEventListener('input', fill);
-    // Search on the keyboard: straight on when there is only one way to go, otherwise put the keyboard away.
-    input.addEventListener('keydown', (e) => {
-      const q = input.value.trim();
-      if (e.key !== 'Enter' || !q) return;
-      if (searchSeries(list, q).length) input.blur();
-      else choose(other(q));
+    // Typing the next comic puts the last answer away.
+    const fresh = () => {
+      missing.hidden = true;
+      if (!card.hidden) closeCard();
+    };
+    input.addEventListener('input', () => {
+      fresh();
+      typed.series = null;
+      fill();
     });
+    number.addEventListener('input', () => {
+      fresh();
+      typed.number = number.value;
+      fill();
+    });
+    // Enter goes straight on when there is only one way to go, otherwise it puts the keyboard away.
+    const enter = (e: Event) => {
+      const q = input.value.trim();
+      if ((e as KeyboardEvent).key !== 'Enter' || !q) return;
+      e.preventDefault();
+      if (typed.series) check(typed.series);
+      else if (searchSeries(list, q).length) (e.currentTarget as HTMLElement).blur();
+      else check(other(q));
+    };
+    input.addEventListener('keydown', enter);
+    number.addEventListener('keydown', enter);
     fill();
     pane.replaceChildren(
       h(
         'div',
         { class: 'shop-page' },
-        typed.digits
-          ? h('p', {}, 'Pick the series this barcode belongs to.')
-          : h('p', { class: 'muted' }, 'Find the series, then type the number.'),
-        input,
+        typed.digits ? h('p', {}, 'Pick the series this barcode belongs to.') : '',
+        h(
+          'div',
+          { class: 'type-row' },
+          h('label', { class: 'field' }, h('span', {}, 'Series'), input),
+          h('div', { class: 'field type-number' }, h('label', { for: 'type-number' }, h('span', {}, 'Number')), number, letters),
+        ),
+        missing,
         results,
       ),
     );
+    number.id = 'type-number';
     // Redrawn because the collection arrived while someone was typing.
-    if (typing) input.focus();
-  }
-
-  function drawPad(s: PickSeries) {
-    const name = s.key ? s.name : s.title;
-    const shown = h('output', { class: 'pad-number', 'aria-live': 'polite' });
-    const go = h('button', { class: 'btn btn--primary btn--big btn--block', type: 'button', onclick: checkTyped }, 'Check it') as HTMLButtonElement;
-    const show = () => {
-      shown.textContent = `#${typed.number}`;
-      go.disabled = !typed.number.trim();
-    };
-    const key = (label: string, action: () => void, name?: string) =>
-      h(
-        'button',
-        {
-          class: 'pad-key',
-          type: 'button',
-          ...(name ? { 'aria-label': name } : {}),
-          onclick: () => {
-            // Typing the next number puts the last answer away.
-            if (!card.hidden) closeCard();
-            action();
-            show();
-          },
-        },
-        label,
-      );
-    const digit = (d: string) => key(d, () => (typed.number.length < 5 ? (typed.number = (typed.number + d).replace(/^0+(?=\d)/, '')) : undefined));
-    const free = h('input', { class: 'pad-free', autocomplete: 'off', maxlength: '20', placeholder: '1/2, Annual 3', 'aria-label': 'Issue number', enterkeyhint: 'go' }) as HTMLInputElement;
-    free.value = typed.number;
-    free.addEventListener('input', () => {
-      typed.number = free.value;
-      show();
-    });
-    free.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') checkTyped();
-    });
-    pane.replaceChildren(
-      h(
-        'div',
-        { class: 'shop-page' },
-        h(
-          'div',
-          { class: 'pad-head' },
-          h('h3', {}, name),
-          h('button', { class: 'btn btn--small', type: 'button', onclick: () => ((typed = { ...typed, series: null }), closeCard(), drawType()) }, 'Change'),
-        ),
-        typed.free
-          ? free
-          : h(
-              'div',
-              {},
-              shown,
-              h(
-                'div',
-                { class: 'pad' },
-                ...['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(digit),
-                key('\u232b', () => (typed.number = typed.number.slice(0, -1)), 'Delete the last digit'),
-                digit('0'),
-                key('Abc', () => {
-                  typed.free = true;
-                  drawType();
-                  pane.querySelector<HTMLInputElement>('.pad-free')?.focus();
-                }, 'Type letters too'),
-              ),
-            ),
-        go,
-        typed.free ? h('button', { class: 'btn btn--block', type: 'button', onclick: () => ((typed.free = false), (typed.number = ''), drawType()) }, 'Back to the number pad') : '',
-      ),
-    );
-    show();
+    if (typing === 'series') input.focus();
+    if (typing === 'number') number.focus();
   }
 
   // ---------------------------------------------------------------- the shopping list
@@ -1333,7 +1351,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       if (current && !paying) drawCard();
       if (tab === 'start' || tab === 'list' || tab === 'trip') draw();
       // Don't redraw a page someone is typing on.
-      else if (tab === 'type' && !typed.series && (first || !typed.query)) draw();
+      else if (tab === 'type' && !typed.series && !typed.number && (first || !typed.query)) draw();
     })();
     return loading;
   }

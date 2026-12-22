@@ -61,14 +61,17 @@ export async function lookup(req: LookupRequest, deps: LookupDeps): Promise<Look
     // A typed search.
     const query = toSearchQuery(req);
     if (typeof query === 'string') return { status: 'error', message: query };
+    let partial = false;
     for (const p of providers) {
       const found = await p.search(query);
-      if (found.total > 0) return await answer(p, closestFirst(found.candidates, query.series), found.total, deps);
+      partial ||= !!found.partial;
+      if (found.total > 0) return await answer(p, closestFirst(found.candidates, query.series), found.total, deps, undefined, found.partial);
     }
     return {
       status: 'none',
       searched: providers.map((p) => p.source),
       message: `No match for ${query.series} #${query.issue} in ${providers.map((p) => sourceName(p.source)).join(' or ')}.`,
+      ...(partial ? { partial } : {}),
     };
   } catch (e) {
     if (e instanceof RateLimited) {
@@ -112,8 +115,8 @@ export function withAddOn(detail: IssueDetail, upc?: string): IssueDetail {
 }
 
 /** One result is a match and gets saved; several are choices for the owner to tap. */
-function answer(p: Provider, candidates: Candidate[], total: number, deps: LookupDeps, upc?: string) {
-  if (total === 1 && candidates.length === 1) return matched(p, candidates[0].id, deps, upc);
+function answer(p: Provider, candidates: Candidate[], total: number, deps: LookupDeps, upc?: string, partial?: boolean) {
+  if (total === 1 && !partial && candidates.length === 1) return matched(p, candidates[0].id, deps, upc);
   return Promise.resolve<LookupResponse>({
     status: 'choices',
     source: p.source,
@@ -121,5 +124,6 @@ function answer(p: Provider, candidates: Candidate[], total: number, deps: Looku
     total,
     credit: CREDITS[p.source],
     ...(upc ? { upc } : {}),
+    ...(partial ? { partial } : {}),
   });
 }

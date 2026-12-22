@@ -3,6 +3,7 @@
 // Limits: 20 requests a minute and 5,000 a day per account; we stay a little under.
 
 import type { Candidate, Fetcher, IssueDetail, Provider, RateLimit, SearchQuery, SeriesDetail } from './types.ts';
+import { inYears } from './query.ts';
 
 const API = 'https://metron.cloud/api/';
 export const METRON_LIMITS: RateLimit[] = [
@@ -12,6 +13,8 @@ export const METRON_LIMITS: RateLimit[] = [
 
 /** Most pages read for one typed search. */
 const MAX_PAGES = 3;
+/** Metron filters by one cover year, not a range. Up to this many years are asked for one by one. */
+const MAX_YEARS = 5;
 
 interface Named {
   id: number;
@@ -129,18 +132,31 @@ export function metronProvider(fetcher: Fetcher, username: string, password: str
   return {
     source: 'metron',
 
-    search: (q: SearchQuery) =>
-      list(
-        {
-          series_name: q.series,
-          number: q.issue,
-          series_year_began: q.runYear,
-          series_volume: q.runVolume,
-          cover_year: q.year,
-          publisher_name: q.publisher,
-        },
-        MAX_PAGES,
-      ),
+    async search(q: SearchQuery) {
+      const params = {
+        series_name: q.series,
+        number: q.issue,
+        series_year_began: q.runYear,
+        series_volume: q.runVolume,
+        cover_year: q.year,
+        publisher_name: q.publisher,
+      };
+      if (!q.year || !q.yearTo) return list(params, MAX_PAGES);
+      if (q.yearTo - q.year < MAX_YEARS) {
+        const found: Candidate[] = [];
+        let total = 0;
+        for (let year = q.year; year <= q.yearTo; year++) {
+          const one = await list({ ...params, cover_year: year });
+          found.push(...one.candidates);
+          total += one.total;
+        }
+        return { candidates: found, total };
+      }
+      // A long range: read the matches from every year and keep the ones in it.
+      const all = await list({ ...params, cover_year: undefined }, MAX_PAGES);
+      const kept = all.candidates.filter((c) => inYears(c.coverDate ? Number(c.coverDate.slice(0, 4)) : null, q));
+      return { candidates: kept, total: kept.length, partial: all.candidates.length < all.total };
+    },
 
     async searchUpc(upc: string) {
       const exact = await list({ upc });

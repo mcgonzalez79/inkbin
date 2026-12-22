@@ -41,12 +41,20 @@ export function toSearchQuery(req: LookupRequest): SearchQuery | string {
   const run = clean(req.run).replace(/^(vol\.?|v)\s*/i, '');
   if (/^\d{4}$/.test(run)) query.runYear = Number(run);
   else if (/^\d{1,2}$/.test(run)) query.runVolume = Number(run);
-  const year = clean(req.year);
-  if (/^\d{4}$/.test(year)) query.year = Number(year);
+  const years = /^(\d{4})(?:\s*[-\u2013]\s*(\d{4}))?$/.exec(clean(req.year));
+  if (years) {
+    const [from, to] = [Number(years[1]), Number(years[2] ?? years[1])].sort((a, b) => a - b);
+    query.year = from;
+    if (to > from) query.yearTo = to;
+  }
   const publisher = clean(req.publisher);
   if (publisher) query.publisher = publisher;
   return query;
 }
+
+/** Whether a cover year is one of the years asked for. Any year is, when none were. */
+export const inYears = (year: number | null, q: SearchQuery) =>
+  !q.year || (year !== null && year >= q.year && year <= (q.yearTo ?? q.year));
 
 /** Barcode digits only. A comic barcode is 12 digits, plus a 5-digit add-on when read. */
 export function normalizeUpc(raw: string | undefined): string | null {

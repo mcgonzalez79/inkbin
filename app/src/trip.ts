@@ -41,7 +41,9 @@ export interface TripItem {
   /** How many matches there are in all; choices holds the closest. */
   choiceTotal?: number;
   /** What the matches were narrowed by. */
-  narrow?: { year: string; publisher: string };
+  narrow?: { from: string; to: string; publisher: string };
+  /** The database had more to check than it could, so some matches may be missing. */
+  choicePartial?: boolean;
   message?: string;
   /** Put on the Wanted list from here, so it can be taken off again. */
   wanted?: WantRow;

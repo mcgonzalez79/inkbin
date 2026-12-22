@@ -55,9 +55,9 @@ export interface SavedIssue {
 }
 export type LookupResponse =
   | { status: 'match'; source: Source; issue: SavedIssue; credit: Credit }
-  | { status: 'choices'; source: Source; choices: Candidate[]; total: number; credit: Credit; upc?: string }
+  | { status: 'choices'; source: Source; choices: Candidate[]; total: number; credit: Credit; upc?: string; /** Not every match could be checked. */ partial?: boolean }
   | { status: 'rate_limited'; retryAfter: number; message: string }
-  | { status: 'none' | 'demo_limit'; message: string }
+  | { status: 'none' | 'demo_limit'; message: string; partial?: boolean }
   /** transient: worth trying again later (network, overloaded server); otherwise it needs fixing first. */
   | { status: 'error'; message: string; transient?: boolean };
 

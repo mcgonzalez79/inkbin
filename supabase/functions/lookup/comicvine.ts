@@ -3,7 +3,7 @@
 // its data shows. Limit: 200 requests per resource per hour; we stay a little under.
 // Turned off with the COMICVINE_ENABLED=false secret (see docs/SETUP.md).
 
-import { titleMatches } from './query.ts';
+import { inYears, titleMatches } from './query.ts';
 import { RateLimited } from './types.ts';
 import type { Candidate, Fetcher, IssueDetail, Provider, RateLimit, SearchQuery, SeriesDetail } from './types.ts';
 
@@ -138,7 +138,7 @@ export function comicVineProvider(fetcher: Fetcher, apiKey: string): Provider {
       // Keep Comic Vine's relevance order for the runs.
       const rank = new Map(volumes.map((v, n) => [v.id, n]));
       const candidates: Candidate[] = issues
-        .filter((i) => !q.year || year(i.cover_date) === q.year)
+        .filter((i) => inYears(year(i.cover_date), q))
         .sort((a, b) => (rank.get(a.volume.id) ?? 99) - (rank.get(b.volume.id) ?? 99))
         .map((i) => {
           const v = byId.get(i.volume.id);
