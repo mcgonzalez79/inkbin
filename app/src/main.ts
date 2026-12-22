@@ -17,7 +17,7 @@ import { applyTheme, settingsOpenedFrom, settingsPage, type Theme } from './sett
 import type { Library } from './library';
 import { bagIcon, isShop, SHOP, shopScreen } from './shop';
 import { saveCollection, savedCollection, savedUser, startTrip, stopTrip } from './trip';
-import { configProblem, supabase, supabaseUrl } from './supabase';
+import { configProblem, supabase, supabaseUrl, takeEndedMessage } from './supabase';
 
 const root = document.getElementById('app')!;
 
@@ -492,7 +492,7 @@ async function start() {
       current = null;
       shownUser = null;
       clearTimeout(slowLoad);
-      signIn();
+      signIn(takeEndedMessage());
     }
     // Coming back to the app reports a sign-in too. For the same account that must not take
     // the screen away from Shop mode or a scan; only the offline page has something new to show.

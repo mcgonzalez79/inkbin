@@ -326,7 +326,8 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
 
       h('h3', {}, 'Account'),
       h('p', {}, `Signed in as ${o.email}${o.isDemo ? ' (demo account)' : ''}.`),
-      h('button', { class: 'btn', type: 'button', onclick: () => supabase!.auth.signOut() }, 'Sign out'),
+      // This device only: the default also ends the sign-in on your other devices.
+      h('button', { class: 'btn', type: 'button', onclick: () => supabase!.auth.signOut({ scope: 'local' }) }, 'Sign out'),
 
       ...sampleSection(o),
 

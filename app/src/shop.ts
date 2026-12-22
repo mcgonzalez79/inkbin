@@ -430,6 +430,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
     const before = item.state;
     delete item.message;
+    delete item.unchecked;
     if (pick && item.choices && r.status !== 'match' && r.status !== 'choices') {
       // The matches are still there to pick from.
       item.state = 'choices';
@@ -492,6 +493,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       default:
         // No signal, or the database is busy. A comic you own or want has its answer already.
         item.message = r.status === 'error' && r.transient ? NO_SIGNAL : r.message;
+        if (s && !s.seriesKey && !item.digits) item.unchecked = true;
         item.state = s ? 'known' : r.status === 'demo_limit' || (r.status === 'error' && !r.transient) ? 'unknown' : 'waiting';
     }
     saveTrip();
@@ -654,11 +656,15 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     };
 
     const p = item.bought;
+    /** Only what was typed is known, and it isn't in the collection under that name. */
+    const unchecked = !!item.unchecked && v?.kind === 'new';
     const kind = p ? 'bought' : (v?.kind ?? 'none');
     const headline = p
       ? 'Bought'
       : v
-        ? HEADLINE[v.kind]
+        ? unchecked
+          ? 'Not checked yet'
+          : HEADLINE[v.kind]
         : { checking: 'Looking it up\u2026', waiting: 'Not checked yet', choices: 'Which one is it?', unknown: 'Not found', known: '' }[item.state];
     const barcode = item.digits ? parseComicBarcode(item.digits.slice(0, 12), item.digits.slice(12) || null) : null;
     const title = item.subject ? subjectName(item.subject) : barcode ? describeBarcode(barcode) : item.digits;
@@ -666,7 +672,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const details = item.subject && item.state !== 'checking' && (item.issue || v?.copies.length) ? () => showDetails(item, v?.copies[0] ?? null) : null;
     const lines: string[] = [];
     if (p) lines.push(p.paid === null ? 'No price typed in.' : `You paid ${paidPrice(p.paid)}.`, p.copyId !== null ? 'It\u2019s in your inbox.' : navigator.onLine && !unreachable ? 'Going into your inbox.' : 'Safe on this phone. It goes into your inbox once there\u2019s a signal.');
-    else if (v) lines.push(...verdictLines(v));
+    else if (v && !unchecked) lines.push(...verdictLines(v));
     if (v && !p && !item.issue && !item.subject?.seriesKey && item.message) lines.push(item.message);
     if (item.state === 'choices' && item.message) lines.push(item.message);
     if (!v && item.state === 'waiting') lines.push(item.message ?? NO_SIGNAL);
@@ -812,6 +818,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       );
       if (item.state === 'waiting') out.push(button('Try again', () => void (checking(item), identify(item))));
     }
+    if (item.unchecked && v) out.push(button('Try again', () => void (checking(item), identify(item))));
     // After "Not listed?", in case it was there after all.
     if (item.choices) {
       out.push(

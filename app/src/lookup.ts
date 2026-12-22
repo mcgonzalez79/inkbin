@@ -7,7 +7,7 @@ import { addCopy, listBoxes } from './collection';
 import { h } from './dom';
 import { addWants } from './library';
 import { wantRow } from './tally';
-import { supabase } from './supabase';
+import { renewSession, supabase } from './supabase';
 
 export type Source = 'metron' | 'comicvine';
 
@@ -71,7 +71,7 @@ export type LookupRequest =
 const BUSY = new Set([429, 502, 503, 504, 546]);
 
 /** Calls the lookup edge function. Never throws: problems come back as status 'error'. */
-export async function runLookup(body: LookupRequest): Promise<LookupResponse> {
+export async function runLookup(body: LookupRequest, renewed = false): Promise<LookupResponse> {
   try {
     const { data, error } = await supabase!.functions.invoke<LookupResponse>('lookup', { body });
     if (!error && data) {
@@ -89,7 +89,10 @@ export async function runLookup(body: LookupRequest): Promise<LookupResponse> {
       }
       const payload = await res.json().catch(() => null);
       if (res.status === 401) {
-        return { status: 'error', message: payload?.message ?? 'Your sign-in has expired. Sign in again.' };
+        const session = renewed ? 'ended' : await renewSession();
+        if (session === 'renewed') return runLookup(body, true);
+        if (session === 'unreachable') return { status: 'error', transient: true, message: 'Could not check your sign-in. Try again in a moment.' };
+        return { status: 'error', message: 'Your sign-in has ended. Sign in again.' };
       }
       return { status: 'error', transient: res.status >= 500, message: payload?.message ?? `The lookup failed (HTTP ${res.status}).` };
     }

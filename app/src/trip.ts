@@ -45,6 +45,8 @@ export interface TripItem {
   /** The database had more to check than it could, so some matches may be missing. */
   choicePartial?: boolean;
   message?: string;
+  /** The lookup of a typed comic didn't get an answer, so nobody knows yet which comic it is. */
+  unchecked?: boolean;
   /** Put on the Wanted list from here, so it can be taken off again. */
   wanted?: WantRow;
   bought?: TripPurchase;
