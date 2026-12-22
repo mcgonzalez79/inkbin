@@ -25,17 +25,27 @@ async function call(body: Record<string, unknown>): Promise<ResetAnswer> {
 
 let running: Promise<ResetAnswer> | null = null;
 let line = '';
+let lineError = false;
 const listeners = new Set<(text: string, error: boolean) => void>();
 const tell = (text: string, error = false) => {
   line = text;
+  lineError = error;
   for (const l of listeners) l(text, error);
 };
 
-/** Follows the progress line; returns a function that stops following. */
-export function onSampleProgress(l: (text: string, error: boolean) => void): () => void {
-  listeners.add(l);
-  if (line) l(line, false);
-  return () => listeners.delete(l);
+/** Shows the progress line in this element, until loading is over and the element has left the page. */
+export function showSampleProgress(el: HTMLElement) {
+  const show = (text: string, error: boolean) => {
+    el.textContent = text;
+    el.classList.toggle('error', error);
+  };
+  const follow = (text: string, error: boolean) => {
+    if (!el.isConnected && !sampleRunning()) listeners.delete(follow);
+    else show(text, error);
+  };
+  listeners.add(follow);
+  // The element isn't on the page yet, so the latest line is shown without that check.
+  if (line) show(line, lineError);
 }
 
 export const sampleRunning = () => running !== null;

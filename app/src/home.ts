@@ -9,7 +9,7 @@ import { showMessage } from './undo';
 import { h } from './dom';
 import { addWants, confirmAllReviews, loadInboxSeen, removeWant, loadLibrary, saveInboxSeen, setFeatured, setGoal, setGoals, signComics, type Library } from './library';
 import { goalSheet, startReview } from './review';
-import { loadSamples, onSampleProgress, removeSamples, sampleRunning } from './samples';
+import { loadSamples, removeSamples, sampleRunning, showSampleProgress } from './samples';
 import { settingsOpenedFrom } from './settings';
 import { changeRun, sortIntoRuns } from './runs';
 import { duplicatesPage, enterValues, statsPage, wantedPage, type StatsHooks } from './stats';
@@ -21,6 +21,7 @@ import {
   FILTER_FIELDS,
   homeSpines,
   issueGrid,
+  issueNames,
   lookCounts,
   matches,
   money,
@@ -30,6 +31,8 @@ import {
   runHint,
   runMap,
   wholeRunGaps,
+  yearsToCheck,
+  yearVerified,
   searchTokens,
   seriesBoxes,
   seriesYears,
@@ -166,6 +169,11 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   let pending: HomeAction | null = hooks.next ?? null;
 
   const openReview = () => startReview(ctx, () => lib?.comics ?? []);
+  /** Review only one series' comics. By id, since a correction can move a comic to another series. */
+  const reviewSeries = (s: Series) => {
+    const ids = new Set(s.comics.map((c) => c.id));
+    startReview(ctx, () => (lib?.comics ?? []).filter((c) => ids.has(c.id)));
+  };
   const openGoals = (list: Series[], intro?: string) =>
     goalSheet({ series: list, changed: reload, intro, latest: () => lib?.series ?? [] });
   const openYears = (list: Series[]) => checkYears({ series: list, changed: reload });
@@ -313,11 +321,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     const status = h('p', { class: 'status', role: 'status', 'aria-live': 'polite' });
     const btn = h('button', { class: 'btn', type: 'button' }, hooks.isDemo ? 'Load the sample collection' : 'Load sample comics') as HTMLButtonElement;
     btn.disabled = sampleRunning();
-    const stop = onSampleProgress((text, error) => {
-      if (!status.isConnected && !sampleRunning()) return stop();
-      status.textContent = text;
-      status.classList.toggle('error', error);
-    });
+    showSampleProgress(status);
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       const answer = await loadSamples(!!hooks.isDemo);
@@ -770,7 +774,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
           { class: 'goal-row' },
           h(
             'div',
-            { class: 'seg', role: 'group', 'aria-label': 'What are you collecting?' },
+            { class: `seg${s.goal ? '' : ' seg--look'}`, role: 'group', 'aria-label': 'What are you collecting?' },
             pressed('Full run', s.goal === 'full_run', 'full_run'),
             pressed('Just what I have', s.goal === 'just_what_i_have', 'just_what_i_have'),
           ),
@@ -869,6 +873,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         s.value ? h('div', { class: 'sticker' }, money(s.value), h('small', {}, 'estimated value')) : '',
       ),
       h('p', {}, `You own ${plural(s.comics.length, 'comic')}${s.value ? `, worth about ${money(s.value)}` : ''}.`),
+      seriesLook(s),
       whereTheyAre(s),
       runsAndYears(s),
       ...goal,
@@ -1040,7 +1045,46 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     );
   }
 
-  /** Sort into runs (when two runs look mixed together), Change run, and Check years. */
+  /** What this series' red dot is about: which comics, what to do, and a red-edged button for each. */
+  function seriesLook(s: Series): Node | string {
+    if (sel) return '';
+    const line = (comics: Comic[], what: string, why: string, label: string, onclick: () => void) =>
+      h(
+        'div',
+        { class: 'tray-line' },
+        h('span', {}, `${issueNames(comics) || plural(comics.length, 'comic')} ${what}`),
+        h('p', { class: 'small muted' }, why),
+        h('div', { class: 'tray-buttons' }, h('button', { class: 'btn btn--small btn--look', type: 'button', onclick }, label)),
+      );
+    const review = s.comics.filter((c) => c.needsReview);
+    const years = yearsToCheck(s);
+    if (!review.length && !years.length) return '';
+    return h(
+      'section',
+      { class: 'section tray', 'aria-label': 'Needs a look' },
+      h('h2', {}, 'Needs a look'),
+      review.length
+        ? line(
+            review,
+            'to review',
+            `Check that the details are right, then confirm ${review.length === 1 ? 'it' : 'them'}.`,
+            review.length === 1 ? 'Review it' : `Review ${review.length} comics`,
+            () => reviewSeries(s),
+          )
+        : '',
+      years.length
+        ? line(
+            years,
+            years.length === 1 ? 'has a year to check' : 'have years to check',
+            'Compare the year with the one printed in the comic.',
+            years.length === 1 ? 'Check the year' : `Check ${years.length} years`,
+            () => void openYears([s]),
+          )
+        : '',
+    );
+  }
+
+  /** Sort into runs (when two runs look mixed together), Change run and Enter values. */
   function runsAndYears(s: Series): Node | string {
     if (!lib) return '';
     const all = lib.series;
@@ -1063,13 +1107,8 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         h(
           'button',
           { class: 'btn btn--small', type: 'button', onclick: () => void enterValues({ series: [s], all: true, changed: reload }) },
-          blank === s.comics.length ? 'Enter values' : blank ? `Enter values (${blank} blank)` : 'Edit values',
+          blank === s.comics.length ? 'Enter values' : 'Edit values',
         ),
-      );
-    }
-    if (s.yearsToCheck) {
-      buttons.push(
-        h('button', { class: 'btn btn--small', type: 'button', onclick: () => void openYears([s]) }, `Check ${plural(s.yearsToCheck, 'year')}`),
       );
     }
     if (s.comics.length && !sel) {
@@ -1171,16 +1210,17 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         h('div', { class: 'cap' }, cap),
       );
     }
+    const look = c.needsReview ? 'To review' : yearVerified(c) ? '' : 'Check year';
     return h(
       'div',
       { class: 'cell' },
       h(
         'button',
-        { class: 'slot', type: 'button', 'aria-label': `Open ${comicTitle(c)}`, onclick: () => void showComic(c, ctx) },
+        { class: `slot${look ? ' slot--look' : ''}`, type: 'button', 'aria-label': `Open ${comicTitle(c)}${look ? `. ${look}` : ''}`, onclick: () => void showComic(c, ctx) },
         thumb(c, 'slot-img'),
-        h('span', {}, `#${c.issue || '?'}${c.needsReview ? ' check' : ''}`),
+        h('span', {}, `#${c.issue || '?'}`),
       ),
-      h('div', { class: 'cap' }, cap),
+      h('div', { class: 'cap' }, look ? h('b', { class: 'cap-look' }, look) : '', cap),
     );
   }
 

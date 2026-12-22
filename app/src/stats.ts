@@ -466,7 +466,7 @@ export async function enterValues({ series, all = false, changed }: ValueSheetOp
       h(
         'p',
         { class: 'muted small' },
-        `${all ? plural(comics.length, 'comic') : `${plural(comics.length, 'comic')} without a value`}. Type what each is worth in dollars, from a price guide or recent sales. Leave a box empty to skip it.`,
+        `${all ? plural(comics.length, 'comic') : `${plural(comics.length, 'comic')} without a value`}. Type what each is worth in dollars, from a price guide or recent sales. It\u2019s fine to save with some or all of them blank.`,
       ),
       h('div', { class: 'year-rows' }, ...comics.map(row)),
       error,
@@ -495,8 +495,8 @@ export async function enterValues({ series, all = false, changed }: ValueSheetOp
 
   const done = () => {
     dialog.replaceChildren(
-      h('h2', {}, 'Values saved'),
-      h('p', {}, saved ? `${plural(saved, 'value')} saved in ${savedSeries} series.` : 'No values were changed.'),
+      h('h2', {}, saved ? 'Values saved' : 'All set'),
+      h('p', {}, saved ? `${plural(saved, 'value')} saved in ${savedSeries} series.` : 'Nothing changed. Blank values are fine, and you can add them any time.'),
       h('button', { class: 'btn btn--primary btn--block', type: 'button', onclick: close }, 'Close'),
     );
   };

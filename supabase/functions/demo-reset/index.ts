@@ -290,6 +290,12 @@ async function finish(
     if (manual.length) {
       const { error } = await db.from('copies').insert(manual);
       if (error) throw new Error(`Could not add the typed sample comic: ${error.message}`);
+      const { error: goalError } = await db.from('user_manual_series').upsert(
+        // The app's key for a typed series: name and run, lower-cased.
+        SAMPLE_MANUAL.map((m) => ({ user_id: userId, key: `${m.details.series}|${m.details.run ?? ''}`.toLowerCase(), collecting_goal: m.goal })),
+        { onConflict: 'user_id,key', ignoreDuplicates: true },
+      );
+      if (goalError) throw new Error(`Could not set the typed sample comic\u2019s goal: ${goalError.message}`);
     }
     if (wants.length) {
       const { error } = await db

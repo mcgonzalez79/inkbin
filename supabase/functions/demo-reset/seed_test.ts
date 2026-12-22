@@ -33,12 +33,13 @@ Deno.test('the sample has about 40 comics, and every one names a known series an
   for (const s of SAMPLE_SERIES) assert(SAMPLE_COMICS.some((c) => c.series === s.key), `${s.key} has comics`);
 });
 
-Deno.test('the sample shows every feature: reviews, years to check, gaps, a duplicate, no-goal series', () => {
+Deno.test('the sample has gaps and a duplicate, and only two things that need a look', () => {
   const review = SAMPLE_COMICS.filter((c) => c.needsReview).length + SAMPLE_MANUAL.filter((m) => m.needsReview).length;
-  assert(review >= 2 && review <= 5, `${review} to review`);
-  assert(SAMPLE_COMICS.filter((c) => c.unverifiedYear).length >= 2);
+  assertEquals(review, 1);
+  assertEquals([...SAMPLE_COMICS, ...SAMPLE_MANUAL].filter((c) => c.unverifiedYear).length, 1);
+  assert([...SAMPLE_COMICS, ...SAMPLE_MANUAL].every((c) => c.box), 'nothing left in the inbox');
   assert(SAMPLE_SERIES.filter((s) => s.goal === 'full_run').length >= 2);
-  assert(SAMPLE_SERIES.some((s) => s.goal === null));
+  assert([...SAMPLE_SERIES, ...SAMPLE_MANUAL].every((s) => s.goal), 'every series has a goal');
   const seen = new Set<string>();
   assert(SAMPLE_COMICS.some((c) => {
     const k = `${c.series}#${c.issue}`;
@@ -48,7 +49,7 @@ Deno.test('the sample shows every feature: reviews, years to check, gaps, a dupl
   }), 'a duplicate');
   const tlh = SAMPLE_COMICS.filter((c) => c.series === 'tlh').map((c) => Number(c.issue));
   assert(!tlh.includes(7) && !tlh.includes(11));
-  assert(SAMPLE_COMICS.some((c) => c.box === null) && SAMPLE_COMICS.some((c) => c.value));
+  assert(SAMPLE_COMICS.some((c) => c.value));
 });
 
 Deno.test('pickCandidate takes the right run and number', () => {

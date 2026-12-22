@@ -11,6 +11,7 @@ import {
   saveComic,
   signComics,
   thumbUrl,
+  updateCopies,
   type LinkedIssue,
 } from './library';
 import { paidPrice } from './tally';
@@ -248,6 +249,19 @@ export async function showComic(c: Comic, ctx: ComicContext) {
     }
   });
 
+  const right = h('button', { class: 'btn btn--small btn--look', type: 'button' }, 'Yes, they\u2019re right') as HTMLButtonElement;
+  right.addEventListener('click', async () => {
+    right.disabled = true;
+    try {
+      await updateCopies([{ id: c.id, row: { needs_review: false } }]);
+      close();
+      await ctx.changed();
+    } catch (e) {
+      right.disabled = false;
+      photoNote.textContent = e instanceof Error ? e.message : 'Could not save it.';
+    }
+  });
+
   dialog.append(
     sheetHead(
       close,
@@ -274,8 +288,15 @@ export async function showComic(c: Comic, ctx: ComicContext) {
         {},
         h('h2', {}, comicTitle(c)),
         c.needsReview
-          ? h('p', { class: 'note' }, 'Scanned details are guesses until you confirm them. Tap Edit to correct them.')
-          : '',
+          ? h(
+              'div',
+              { class: 'note note--look' },
+              h('p', {}, h('strong', {}, 'To review. '), 'Are these details right? If not, tap Edit to correct them.'),
+              right,
+            )
+          : yearVerified(c)
+            ? ''
+            : h('p', { class: 'note note--look' }, h('strong', {}, 'Year to check. '), 'Compare it with the year printed in the comic, then tap Edit to confirm or correct it.'),
         c.ownPhoto
           ? ''
           : h(

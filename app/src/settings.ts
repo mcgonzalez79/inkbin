@@ -2,7 +2,7 @@
 
 import { backupFileName, buildBackup, fingerprint, parseBackup, planRestore, shownDetails, toCsv, type Backup, type BackupCopy, type BoxRow, type FullCopyRow, type WantedRow } from './backup';
 import { deleteConfirmed, deleteSummary } from './danger';
-import { loadSamples, onSampleProgress, removeSamples, sampleRunning } from './samples';
+import { loadSamples, removeSamples, sampleRunning, showSampleProgress } from './samples';
 import { h } from './dom';
 import { openSheet } from './comic';
 import type { Library } from './library';
@@ -374,11 +374,7 @@ function sampleSection(o: SettingsOptions): Array<Node | string> {
   const label = o.isDemo ? 'Reset demo' : 'Remove sample comics';
   const btn = h('button', { class: 'btn btn--small', type: 'button' }, label) as HTMLButtonElement;
   btn.disabled = sampleRunning();
-  const stop = onSampleProgress((text, error) => {
-    if (!line.isConnected && !sampleRunning()) return stop();
-    line.textContent = text;
-    line.classList.toggle('error', error);
-  });
+  showSampleProgress(line);
   let armed = false;
   btn.addEventListener('click', async () => {
     if (!armed) {

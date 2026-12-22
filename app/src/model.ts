@@ -872,6 +872,13 @@ export const filingOrder = (list: Comic[]) =>
     (a, b) => (a.series || '~').localeCompare(b.series || '~') || a.run.localeCompare(b.run) || byIssue(a, b),
   );
 
+/** Which issues these are, in short: "#1\u20134, #7, Annual 1". */
+export function issueNames(list: Comic[]): string {
+  const nums = [...new Set(list.map((c) => c.num).filter((n): n is number => n !== null))].sort((a, b) => a - b);
+  const others = [...new Set(list.filter((c) => c.num === null).map((c) => (c.issue ? `#${c.issue}` : '')).filter(Boolean))];
+  return [ownedRanges(nums), ...others].filter(Boolean).join(', ');
+}
+
 export function boxLines(comics: Comic[]): BoxLine[] {
   const groups = new Map<string, Comic[]>();
   for (const c of filingOrder(comics)) {
@@ -879,16 +886,12 @@ export function boxLines(comics: Comic[]): BoxLine[] {
     if (g) g.push(c);
     else groups.set(c.key, [c]);
   }
-  return [...groups].map(([key, list]) => {
-    const nums = [...new Set(list.map((c) => c.num).filter((n): n is number => n !== null))].sort((a, b) => a - b);
-    const others = [...new Set(list.filter((c) => c.num === null).map((c) => (c.issue ? `#${c.issue}` : '')).filter(Boolean))];
-    return {
-      key,
-      name: seriesName(list[0].series, list[0].run),
-      count: list.length,
-      issues: [ownedRanges(nums), ...others].filter(Boolean).join(', '),
-    };
-  });
+  return [...groups].map(([key, list]) => ({
+    key,
+    name: seriesName(list[0].series, list[0].run),
+    count: list.length,
+    issues: issueNames(list),
+  }));
 }
 
 export function boxSummaries(boxes: Box[], comics: Comic[]): BoxSummary[] {

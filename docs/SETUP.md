@@ -301,7 +301,7 @@ database functions for Delete all data, Remove sample comics and the demo reset.
 
 It deploys with the lookup function when this merges to main (section 6), and uses the
 same Metron and Comic Vine secrets. It loads the sample collection: about 40 comics in 6
-series, 3 boxes, a few comics to review and years to check, gaps, a duplicate and a short
+series, 3 boxes, one comic to review, one year to check, gaps, a duplicate and a short
 wanted list. Every row it adds is marked as a sample.
 
 The very first load looks each sample comic up in Metron, which allows about 18 lookups

@@ -1200,6 +1200,36 @@ a {
   font-size: 0.85rem;
   font-weight: 700;
 }
+/* A comic, button or choice that needs a look: red edge, as in the Needs a look card. */
+.slot--look {
+  /* The gap keeps the edge visible around a red cover. */
+  padding: 3px;
+  border: 3px solid var(--hot);
+  background: var(--card);
+}
+.cap-look {
+  display: block;
+  color: var(--hot);
+}
+.tray + .where {
+  margin-top: 16px;
+}
+.btn--look,
+.seg--look .btn {
+  border: 2px solid var(--hot);
+}
+.seg--look .btn + .btn {
+  margin-left: -2px;
+}
+.note--look {
+  border: 2px solid var(--hot);
+}
+.note--look p {
+  margin: 0 0 8px;
+}
+.tray-line p {
+  margin: -4px 0 8px;
+}
 .slot.gap {
   border: 2px dashed var(--hot);
   background: none;
