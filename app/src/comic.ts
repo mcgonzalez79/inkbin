@@ -10,6 +10,7 @@ import {
   linkFromComic,
   linkFromLookup,
   saveComic,
+  fullUrl,
   signComics,
   thumbUrl,
   updateCopies,
@@ -134,7 +135,7 @@ export const comicTitle = (c: Pick<Comic, 'series' | 'run' | 'issue'>) =>
 export function thumb(c: Comic | null, cls = 'thumb'): HTMLElement {
   const src = c ? thumbUrl(c) : null;
   return src
-    ? h('img', { class: cls, src, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })
+    ? h('img', { class: cls, src, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' })
     : h('div', { class: `${cls} thumb--none`, 'aria-hidden': 'true' }, '?');
 }
 
@@ -283,7 +284,7 @@ export async function showComic(c: Comic, ctx: ComicContext) {
     h(
       'div',
       { class: 'card-top' },
-      h('div', { class: 'card-cover' }, zoomable(thumb(c, 'cover'), comicTitle(c)), coverLabel ? h('p', { class: 'muted small' }, coverLabel) : ''),
+      h('div', { class: 'card-cover' }, zoomable(thumb(c, 'cover'), comicTitle(c), () => fullUrl(c)), coverLabel ? h('p', { class: 'muted small' }, coverLabel) : ''),
       h(
         'div',
         {},
@@ -355,7 +356,7 @@ export function choiceButton(image: string | null, title: string, sub: string, o
     'button',
     { class: 'choice', type: 'button', onclick },
     image
-      ? h('img', { class: 'cover', src: image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })
+      ? h('img', { class: 'cover', src: image, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' })
       : h('div', { class: 'cover cover--none' }, 'No cover'),
     h('span', { class: 'choice-title' }, title),
     sub ? h('span', { class: 'muted' }, sub) : '',
@@ -427,7 +428,7 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
   if (startBox !== null) boxSelect.value = String(startBox);
   const boxField = boxList.length > 1 ? h('label', { class: 'field' }, h('span', {}, 'Box'), boxSelect) : '';
 
-  const cover = h('div', { class: 'edit-cover' }, zoomable(thumb(c, 'cover'), c ? comicTitle(c) : 'this comic'));
+  const cover = h('div', { class: 'edit-cover' }, zoomable(thumb(c, 'cover'), c ? comicTitle(c) : 'this comic', c ? () => fullUrl(c) : null));
   const lookupArea = h('div', { class: 'lookup-area', 'aria-live': 'polite' });
   const message = h('p', { class: 'error', role: 'alert' });
   message.hidden = true;
@@ -501,7 +502,7 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
     if (inputs.year.value === linked.fields.year) yearChecked.checked = true;
     const art = issue.cover_image_url;
     cover.replaceChildren(
-      art ? zoomable(h('img', { class: 'cover', src: art, alt: '', referrerpolicy: 'no-referrer' }), `${issue.series.title} #${issue.issue_number}`) : thumb(null, 'cover'),
+      art ? zoomable(h('img', { class: 'cover', src: art, alt: '', referrerpolicy: 'no-referrer' }), `${issue.series.title} #${issue.issue_number}`, art) : thumb(null, 'cover'),
     );
     showLinked(credit.name, credit);
   };

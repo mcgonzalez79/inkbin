@@ -25,6 +25,7 @@ import {
   type IssueRow,
   type Series,
 } from './model';
+import { CACHE_SECONDS, largePhoto, photoFiles, photoNames, shrinkPhoto } from './photo';
 import { supabase } from './supabase';
 import { metWants, type Want, type WantRow } from './tally';
 
@@ -79,7 +80,7 @@ export async function loadLibrary(): Promise<Library> {
     goalRows('user_series', 'series_id'),
     goalRows('user_manual_series', 'key'),
     listBoxes(),
-    supabase!.from('wanted_comics').select('id, series_key, series_id, issue_id, title, run, issue, variant, note').order('id'),
+    supabase!.from('wanted_comics').select('id, series_key, series_id, issue_id, title, run, issue, variant, note, saved:issues (cover_path, cover_image_url)').order('id'),
     // Missing until the milestone 9 migration runs: then there are no sample comics.
     supabase!.from('copies').select('id', { count: 'exact', head: true }).eq('sample', true),
   ]);
@@ -115,6 +116,9 @@ export async function loadLibrary(): Promise<Library> {
       if (error) console.warn('Could not clear wanted comics you now own', error);
     });
   }
+  const wantedCovers = new Map(((wantRows.data ?? []) as unknown as Array<{ id: number; saved: Pick<IssueRow, 'cover_path' | 'cover_image_url'> | null }>).map((r) => [r.id, r.saved]));
+  const toCopy = wants.filter((w) => w.issueId && wantedCovers.get(w.id)?.cover_image_url && !wantedCovers.get(w.id)!.cover_path);
+  void copyCovers(comics, toCopy.map((w) => w.issueId!));
   return { comics, series, goals, boxes, wants, sampleCount: samples.error ? 0 : samples.count ?? 0 };
 }
 
@@ -154,21 +158,62 @@ export async function confirmAllReviews(): Promise<void> {
 
 // ---------------------------------------------------------------- pictures
 
+type Bucket = 'covers' | 'photos';
 const signed = new Map<string, { url: string; until: number }>();
+/**
+ * Links to stock covers last a week and are kept on the phone, so covers show without asking
+ * for links first. The owner's photos are private: their links last an hour and aren't kept.
+ */
+const LINK_SECONDS: Record<Bucket, number> = { covers: 7 * 86_400, photos: 3600 };
+const LINKS_KEY = 'inkbin.coverLinks';
 
-/** Signed URLs for private storage paths, cached for most of their hour. */
-export async function signPaths(bucket: 'covers' | 'photos', paths: string[]): Promise<void> {
+try {
+  const kept = JSON.parse(localStorage.getItem(LINKS_KEY) ?? '[]') as Array<[string, { url: string; until: number }]>;
+  for (const [path, link] of kept) if (link.until > Date.now()) signed.set(path, link);
+} catch {
+  /* nothing kept */
+}
+
+let keepTimer = 0;
+function keepLinks() {
+  clearTimeout(keepTimer);
+  keepTimer = window.setTimeout(() => {
+    try {
+      localStorage.setItem(LINKS_KEY, JSON.stringify([...signed].filter(([path, link]) => path.startsWith('covers/') && link.until > Date.now())));
+    } catch {
+      /* the phone is full: they are asked for again next time */
+    }
+  }, 500);
+}
+
+/** On sign-out: forgets the links, and the pictures the service worker kept (vite.config.ts). */
+export async function forgetPictures() {
+  clearTimeout(keepTimer);
+  signed.clear();
+  askedCovers.clear();
+  try {
+    localStorage.removeItem(LINKS_KEY);
+    await Promise.all(['inkbin-covers', 'inkbin-photos'].map((name) => caches.delete(name)));
+  } catch {
+    /* nothing was kept */
+  }
+}
+
+/** Signed URLs for private storage paths, reused for most of the time they last. */
+export async function signPaths(bucket: Bucket, paths: string[]): Promise<void> {
   const now = Date.now();
   const need = [...new Set(paths)].filter((p) => {
     const s = signed.get(`${bucket}/${p}`);
     return !s || s.until < now;
   });
+  const seconds = LINK_SECONDS[bucket];
   for (let i = 0; i < need.length; i += 100) {
-    const { data } = await supabase!.storage.from(bucket).createSignedUrls(need.slice(i, i + 100), 3600);
+    const { data } = await supabase!.storage.from(bucket).createSignedUrls(need.slice(i, i + 100), seconds);
     for (const d of data ?? []) {
-      if (d.signedUrl && d.path) signed.set(`${bucket}/${d.path}`, { url: d.signedUrl, until: now + 50 * 60_000 });
+      if (d.signedUrl && d.path) signed.set(`${bucket}/${d.path}`, { url: d.signedUrl, until: now + seconds * 830 });
     }
   }
+  if (need.length && bucket === 'covers') keepLinks();
 }
 
 /** Signs every thumbnail the given comics need. */
@@ -186,29 +231,69 @@ export function thumbUrl(c: Comic): string | null {
   return c.coverUrl;
 }
 
-/** Shrinks a photo to at most 1400 px on its long side, as a JPEG. */
-async function shrink(file: File): Promise<Blob> {
-  const img = await createImageBitmap(file);
-  const r = Math.min(1, 1400 / Math.max(img.width, img.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(img.width * r);
-  canvas.height = Math.round(img.height * r);
-  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
-  img.close();
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read that photo.'))), 'image/jpeg', 0.85),
-  );
+/**
+ * The large picture for the full-size view, fetched only when that opens: the larger copy of
+ * the owner's photo, or the database's own picture. Null when the thumbnail is all there is.
+ */
+export async function fullUrl(c: Comic): Promise<string | null> {
+  if (!c.ownPhoto) return c.coverUrl;
+  const path = largePhoto(c.photoPath!);
+  if (!path) return null;
+  await signPaths('photos', [path]);
+  return signed.get(`photos/${path}`)?.url ?? null;
 }
 
 /** "Add my own photo": uploads it under the owner's folder and makes it the comic's thumbnail. */
 export async function addOwnPhoto(c: Comic, file: File, userId: string) {
-  const blob = await shrink(file);
-  const path = `${userId}/copy-${c.id}-${Date.now()}.jpg`;
-  const { error } = await supabase!.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg' });
-  if (error) throw new Error(`Could not upload the photo: ${error.message}`);
-  const { error: saved } = await supabase!.from('copies').update({ photo_path: path, photo_source: 'own_photo' }).eq('id', c.id);
-  if (saved) throw new Error(`Could not save the photo: ${saved.message}`);
-  if (c.ownPhoto && c.photoPath) await supabase!.storage.from('photos').remove([c.photoPath]);
+  const { small, large, ext } = await shrinkPhoto(file);
+  const names = photoNames(`${userId}/copy-${c.id}-${Date.now()}`, ext);
+  const photos = supabase!.storage.from('photos');
+  const drop = () => void photos.remove([names.large, names.small]);
+  for (const [path, blob] of [[names.large, large], [names.small, small]] as const) {
+    const { error } = await photos.upload(path, blob, { contentType: blob.type, cacheControl: CACHE_SECONDS });
+    if (error) {
+      drop();
+      throw new Error(`Could not upload the photo: ${error.message}`);
+    }
+  }
+  const { error: saved } = await supabase!.from('copies').update({ photo_path: names.small, photo_source: 'own_photo' }).eq('id', c.id);
+  if (saved) {
+    drop();
+    throw new Error(`Could not save the photo: ${saved.message}`);
+  }
+  if (c.ownPhoto && c.photoPath) await photos.remove(photoFiles(c.photoPath));
+}
+
+// ---------------------------------------------------------------- copying stock covers (milestone 10.7)
+
+/** Issues whose cover was asked for since the app opened, so one that can't be copied isn't asked for over and over. */
+const askedCovers = new Set<number>();
+let copyingCovers = false;
+
+/**
+ * Asks the lookup function to keep a small copy of the covers of comics that don't have one
+ * yet: ones just added, restored or wanted. Runs behind the screen, two at a time; until a
+ * copy is there, the database's own picture shows.
+ */
+async function copyCovers(comics: Comic[], wanted: number[]) {
+  if (copyingCovers) return;
+  const missing = [...comics.filter((c) => c.issueId && c.coverUrl && !c.coverPath).map((c) => c.issueId!), ...wanted];
+  const ids = [...new Set(missing)].filter((id) => !askedCovers.has(id));
+  if (!ids.length) return;
+  copyingCovers = true;
+  try {
+    for (let i = 0; i < ids.length; i += 2) {
+      const covers = ids.slice(i, i + 2);
+      const { data, error } = await supabase!.functions.invoke<{ status: string }>('lookup', { body: { covers } });
+      // Offline, signed out, busy, or an older function: leave the rest for the next time comics load.
+      if (error || data?.status !== 'covers') return;
+      for (const id of covers) askedCovers.add(id);
+    }
+  } catch (e) {
+    console.warn('Could not copy covers', e);
+  } finally {
+    copyingCovers = false;
+  }
 }
 
 // ---------------------------------------------------------------- saving a comic
@@ -302,7 +387,7 @@ export async function saveComic({ comic, fields, issue, yearChecked, boxId }: Sa
 export async function deleteComic(c: Comic) {
   const { error } = await supabase!.from('copies').delete().eq('id', c.id);
   if (error) throw new Error(`Could not delete the comic: ${error.message}`);
-  if (c.ownPhoto && c.photoPath) await supabase!.storage.from('photos').remove([c.photoPath]);
+  if (c.ownPhoto && c.photoPath) await supabase!.storage.from('photos').remove(photoFiles(c.photoPath));
 }
 
 // ---------------------------------------------------------------- runs and years (milestone 6)
@@ -519,7 +604,7 @@ async function putBack(table: string, rows: Row[], conflict?: string) {
 }
 
 const photosOf = (rows: Row[]) =>
-  rows.filter((r) => r.photo_source === 'own_photo' && typeof r.photo_path === 'string').map((r) => r.photo_path as string);
+  rows.filter((r) => r.photo_source === 'own_photo' && typeof r.photo_path === 'string').flatMap((r) => photoFiles(r.photo_path as string));
 
 /**
  * Deletes comics, and with a series also its collecting goal and the comics of it on the wanted list.

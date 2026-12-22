@@ -2,6 +2,8 @@
 //
 // POST with the signed-in user's token (supabase.functions.invoke('lookup', { body })).
 // Body: { series, issue, run?, year?, publisher? } | { q: "hulk 181" } | { upc } | { find: "hulk" } | { browse: { source, id, page? } } | { pick: { source, id, upc? } }
+// Or { covers: [issue ids] }: copies the covers of comics the caller has saved or wants, a few per call.
+// Answers { status: 'covers', done: [issue ids] }.
 // Answers 200 with { status: 'match' | 'choices' | 'series' | 'issues' | 'none' | 'rate_limited' | 'demo_limit' | 'error', ... }.
 //
 // Secrets (Supabase, Edge Functions, Secrets): METRON_USERNAME, METRON_PASSWORD,
@@ -11,7 +13,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { comicVineProvider } from './comicvine.ts';
 import { comicVineEnabled, lookup } from './lookup.ts';
 import { metronProvider } from './metron.ts';
-import { makeFetcher, saveIssue } from './store.ts';
+import { copyCovers, makeFetcher, saveIssue } from './store.ts';
 import { DemoLimit } from './types.ts';
 import type { LookupRequest } from './types.ts';
 
@@ -49,11 +51,21 @@ Deno.serve(async (request) => {
   if (!auth.user) return json({ status: 'error', message: 'Sign in first.' }, 401);
   const userId = auth.user.id;
 
-  let body: LookupRequest;
+  let body: LookupRequest & { covers?: unknown };
   try {
     body = await request.json();
   } catch {
     return json({ status: 'error', message: 'Send the search as JSON.' }, 400);
+  }
+
+  // Not a lookup: nothing here asks Metron's or Comic Vine's API, so no limits apply.
+  if (Array.isArray(body.covers)) {
+    try {
+      return json({ status: 'covers', done: await copyCovers(db, userId, body.covers) });
+    } catch (e) {
+      console.error('copying covers failed', e);
+      return json({ status: 'error', message: 'Could not copy the covers.' });
+    }
   }
 
   // The demo account gets a daily cap on lookups that reach Metron or Comic Vine.

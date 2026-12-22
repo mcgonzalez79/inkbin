@@ -9,7 +9,7 @@
 import { zoomable } from './cover-view';
 import { choiceButton, comicTitle, openSheet, thumb } from './comic';
 import { h } from './dom';
-import { relinkCopy, saveRuns, signComics } from './library';
+import { fullUrl, relinkCopy, saveRuns, signComics } from './library';
 import { runLookup, type Candidate, type LookupRequest, type LookupResponse, type SavedIssue } from './lookup';
 import {
   byIssue,
@@ -86,7 +86,7 @@ export async function sortIntoRuns(opts: RunSheetOptions) {
     return h(
       'div',
       { class: 'run-row' },
-      zoomable(thumb(c), comicTitle(c)),
+      zoomable(thumb(c), comicTitle(c), () => fullUrl(c)),
       h('div', {}, h('strong', {}, `#${c.issue || '?'}`), meta ? h('div', { class: 'small muted' }, meta) : ''),
       input,
       dataList(runs, input),
@@ -240,7 +240,7 @@ export async function changeRun(opts: RunSheetOptions) {
       h(
         'div',
         { class: 'card-top goal-top' },
-        art ? zoomable(h('img', { class: 'cover', src: art, alt: '', referrerpolicy: 'no-referrer' }), s.name) : thumb(null, 'cover'),
+        art ? zoomable(h('img', { class: 'cover', src: art, alt: '', referrerpolicy: 'no-referrer' }), s.name, art) : thumb(null, 'cover'),
         h(
           'div',
           {},
@@ -364,7 +364,7 @@ export async function changeRun(opts: RunSheetOptions) {
     h(
       'div',
       { class: 'card-top goal-top' },
-      zoomable(thumb(s.cover, 'cover'), s.name),
+      zoomable(thumb(s.cover, 'cover'), s.name, s.cover && (() => fullUrl(s.cover!))),
       h(
         'div',
         {},

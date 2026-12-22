@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/make-icons.mjs",
-    "test": "node --test app/src/*.test.ts"
+    "codecs": "node scripts/make-codecs.mjs",
+    "images": "node scripts/image-upkeep.mjs",
+    "test": "node --test app/src/*.test.ts scripts/*.test.mjs"
   },
   "dependencies": {
     "@fontsource/atkinson-hyperlegible": "^5.3.1",
@@ -19,6 +21,10 @@
     "zxing-wasm": "^3.1.9"
   },
   "devDependencies": {
+    "@jsquash/jpeg": "^1.6.0",
+    "@jsquash/png": "^3.1.1",
+    "@jsquash/resize": "^2.1.1",
+    "@jsquash/webp": "^1.5.0",
     "sharp": "^0.35.6",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",

@@ -7,7 +7,7 @@
 import { zoomable } from './cover-view';
 import { comicTitle, openSheet, thumb } from './comic';
 import { h } from './dom';
-import { signComics, updateCopies } from './library';
+import { fullUrl, signComics, updateCopies } from './library';
 import { plural, yearChange, yearsToCheck, type Comic, type Series } from './model';
 
 export interface YearSheetOptions {
@@ -58,7 +58,7 @@ export async function checkYears({ series, changed }: YearSheetOptions) {
       return h(
         'div',
         { class: 'year-row' },
-        zoomable(thumb(c), comicTitle(c)),
+        zoomable(thumb(c), comicTitle(c), () => fullUrl(c)),
         h('div', {}, h('strong', {}, `#${c.issue || '?'}`), h('div', { class: 'small muted' }, meta || why)),
         year,
         h('label', { class: 'check year-box' }, box, h('span', { class: 'small' }, 'Checked')),
