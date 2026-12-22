@@ -304,3 +304,27 @@ export function seriesInYears<T extends Pick<FoundSeries, 'startYear' | 'endYear
   const [lo, hi] = [a ?? 0, b ?? a!].sort((x, y) => x - y);
   return list.filter((s) => s.startYear !== null && s.startYear <= hi && (s.endYear ?? (s.issues === 1 ? s.startYear : Infinity)) >= lo);
 }
+
+/** The numbers typed as an issue range. A last number below the first is still being typed, so it counts as empty. */
+export function issueRange(from: string, to: string): { lo: number | null; hi: number | null } {
+  const n = (s: string) => (/^#?\d{1,5}$/.test(s.trim()) ? Number(s.trim().replace('#', '')) : null);
+  const [lo, hi] = [n(from), n(to)];
+  return { lo, hi: hi !== null && lo !== null && hi < lo ? null : hi };
+}
+
+/** The number an issue sorts by: 181 for "181" and "181A", 1.1 for "1.1", none for "Annual 1". */
+export function issueOrder(number: string): number | null {
+  const m = /^#?(\d+(?:\.\d+)?)/.exec(number.trim());
+  return m ? Number(m[1]) : null;
+}
+
+/** The issues in a typed range; an empty end is open. */
+export function issuesInRange<T extends { number: string }>(list: T[], from: string, to: string): T[] {
+  const { lo, hi } = issueRange(from, to);
+  if (lo === null && hi === null) return list;
+  return list.filter((c) => {
+    const n = issueOrder(c.number);
+    // #20.1 belongs with #20 at the end of a range.
+    return n !== null && n >= (lo ?? 0) && Math.floor(n) <= (hi ?? Infinity);
+  });
+}

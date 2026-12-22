@@ -42,13 +42,16 @@ import {
   subjectOfIssue,
   tripTotals,
   filingName,
+  issueOrder,
+  issueRange,
+  issuesInRange,
+  seriesInYears,
   verdictLines,
   type Bought,
   type PickSeries,
   type ShopLib,
   type Subject,
   type Verdict,
-  seriesInYears,
 } from './verdict';
 
 /** 'start' is the page Shop opens on. 'scan' is the only one that uses the camera. */
@@ -610,7 +613,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const body = h('div', {});
     const fill = (issue: SavedIssue | null) => {
       const s = issue?.series ?? copy?.db;
-      const years = s?.start_year ? `${s.start_year}\u2013${s.end_year ?? ''}` : '';
+      const oneYear = s?.end_year === s?.start_year || (!s?.end_year && s?.total_issues === 1);
+      const years = s?.start_year ? (oneYear ? String(s.start_year) : `${s.start_year}\u2013${s.end_year ?? ''}`) : '';
       const characters = issue?.characters?.length ? issue.characters : (copy?.characters ?? []);
       const rows: Array<[string, Node | string | null | undefined]> = [
         ['Cover date', issue?.cover_date ?? copy?.coverDate],
@@ -1138,6 +1142,11 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     next: number | null;
     credit: Credit | null;
     shown: number;
+    /** Issue numbers typed above the covers. */
+    from: string;
+    to: string;
+    /** Redraws only the covers, so the boxes above keep the keyboard. */
+    redraw?: () => boolean;
   }
   let found: Found | null = null;
   let issues: Issues | null = null;
@@ -1165,10 +1174,26 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     if (found === f && !closed) fillTyped?.();
   }
 
+  const ranged = (i: Issues) => {
+    const { lo, hi } = issueRange(i.from, i.to);
+    return lo !== null || hi !== null;
+  };
+  /** The database has a next page, and what is asked for isn't all here yet. */
+  const wantsMore = (i: Issues) => {
+    if (!i.next) return false;
+    const { hi } = issueRange(i.from, i.to);
+    // They come oldest first, so once the last number is here the rest are later.
+    if (hi !== null) return !i.list.some((c) => (issueOrder(c.number) ?? 0) >= hi);
+    return issuesInRange(i.list, i.from, i.to).length < i.shown;
+  };
+
   async function loadIssues(i: Issues) {
+    const redraw = () => {
+      if (!i.redraw?.()) fillTyped?.();
+    };
     i.busy = true;
     i.message = '';
-    fillTyped?.();
+    redraw();
     const r = await lookUpSeries({ browse: { source: i.of.source, id: i.of.id, page: i.next ?? 1 } });
     i.busy = false;
     if (r.status === 'issues') {
@@ -1177,7 +1202,10 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       i.next = r.next;
       i.credit = r.credit;
     } else i.message = problem(r);
-    if (issues === i && !closed) fillTyped?.();
+    if (issues !== i || closed) return;
+    // A range further on: keep reading until it's here.
+    if (!i.message && ranged(i) && wantsMore(i)) void loadIssues(i);
+    else redraw();
   }
 
   /** The verdict for an issue tapped among a series' covers. */
@@ -1283,7 +1311,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         const mine = list.find((m) => filingName(m.title) === filingName(s.series) && run && m.run.startsWith(run));
         typed.series = mine ?? { ...other(s.series), name: `${s.series}${run ? ` (${run})` : ''}`, run, publisher: s.publisher ?? '' };
         input.value = typed.series.name;
-        issues = { of: s, busy: true, message: '', list: [], total: 0, next: null, credit: null, shown: COVERS };
+        issues = { of: s, busy: true, message: '', list: [], total: 0, next: null, credit: null, shown: COVERS, from: '', to: '' };
         pane.scrollTop = 0;
         void loadIssues(issues);
       };
@@ -1346,24 +1374,70 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     };
 
     /** The covers of the series picked there. */
-    const issueList = (s: PickSeries, i: Issues): Array<Node | string> => [
-      h(
-        'div',
-        { class: 'choices shop-issues' },
-        ...i.list.slice(0, i.shown).map((c) => choiceButton(c.image, `#${c.number}`, c.coverDate ?? '', () => checkIssue(s, c))),
-      ),
-      i.busy ? h('p', { class: 'muted' }, 'Getting its issues\u2026') : '',
-      i.message ? h('p', { class: 'error' }, i.message, ' ', h('button', { class: 'linkish', type: 'button', onclick: () => void loadIssues(i) }, 'Try again')) : '',
-      !i.busy && !i.message && !i.list.length ? h('p', { class: 'muted' }, 'The database lists no issues for it.') : '',
-      i.busy || i.message
-        ? ''
-        : more(Math.min(i.shown, i.list.length), i.total, () => {
-            i.shown += COVERS;
-            if (i.shown > i.list.length && i.next) void loadIssues(i);
-            else fill();
-          }),
-      credit(i.credit),
-    ];
+    const issueList = (s: PickSeries, i: Issues): Array<Node | string> => {
+      const under = h('div', {});
+      const fillList = () => {
+        const kept = issuesInRange(i.list, i.from, i.to);
+        const range = ranged(i);
+        const waiting = i.busy || !!i.message;
+        const showMore = () => {
+          i.shown += COVERS;
+          if (wantsMore(i)) void loadIssues(i);
+          else fillList();
+        };
+        under.replaceChildren(
+          h(
+            'div',
+            { class: 'choices shop-issues' },
+            ...kept.slice(0, i.shown).map((c) => choiceButton(c.image, `#${c.number}`, c.coverDate ?? '', () => checkIssue(s, c))),
+          ),
+          i.busy ? h('p', { class: 'muted' }, 'Getting its issues\u2026') : '',
+          i.message ? h('p', { class: 'error' }, i.message, ' ', h('button', { class: 'linkish', type: 'button', onclick: () => void loadIssues(i) }, 'Try again')) : '',
+          !waiting && !kept.length ? h('p', { class: 'muted', role: 'status' }, range ? 'The database lists no issues with those numbers.' : 'The database lists no issues for it.') : '',
+          waiting
+            ? ''
+            : // From one number on, how many there are isn't known until the last page is here.
+              range && i.next && issueRange(i.from, i.to).hi === null
+              ? h('div', { class: 'choices-more' }, h('p', { class: 'muted small' }, `Showing ${Math.min(i.shown, kept.length)}.`), h('button', { class: 'btn btn--small', type: 'button', onclick: showMore }, 'Show more'))
+              : more(Math.min(i.shown, kept.length), range ? kept.length : i.total, showMore),
+        );
+      };
+      i.redraw = () => {
+        // The first covers bring the boxes with them, so that is a whole redraw.
+        if (!under.isConnected || (i.total > COVERS && !boxes)) return false;
+        fillList();
+        return true;
+      };
+      let wait = 0;
+      const numberBox = (key: 'from' | 'to', attrs: Record<string, string>) => {
+        const box = h('input', { inputmode: 'numeric', maxlength: '5', autocomplete: 'off', ...attrs }) as HTMLInputElement;
+        box.value = i[key];
+        box.addEventListener('input', () => {
+          i[key] = box.value;
+          i.shown = COVERS;
+          fillList();
+          // Ask for later pages once the typing pauses.
+          clearTimeout(wait);
+          wait = window.setTimeout(() => {
+            if (issues === i && !closed && !i.busy && ranged(i) && wantsMore(i)) void loadIssues(i);
+          }, 500);
+        });
+        return box;
+      };
+      const boxes =
+        i.total > COVERS
+          ? h(
+              'div',
+              { class: 'field found-years', role: 'group', 'aria-label': 'Only these issue numbers' },
+              h('span', {}, 'Issues'),
+              numberBox('from', { placeholder: 'first', 'aria-label': 'First issue number' }),
+              'to',
+              numberBox('to', { placeholder: 'last', 'aria-label': 'Last issue number' }),
+            )
+          : null;
+      fillList();
+      return [boxes ?? '', under, credit(i.credit)];
+    };
 
     const other = (q: string): PickSeries => ({ key: '', name: q, title: q, run: '', publisher: '', seriesId: null, owned: 0, wanted: 0 });
     const fill = () => {

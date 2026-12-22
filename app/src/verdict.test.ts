@@ -3,7 +3,7 @@ import test from 'node:test';
 import { parseComicBarcode } from './barcode.ts';
 import { groupSeries, toComic, type CopyRow, type Goal, type GoalRow, type IssueRow } from './model.ts';
 import type { Want } from './tally.ts';
-import { filingName, judge, parsePaid, pickList, resolveBarcode, searchSeries, seriesInYears, shoppingList, tripTotals, verdictLines, type Bought, type ShopLib, type Subject } from './verdict.ts';
+import { filingName, issueRange, issuesInRange, judge, parsePaid, pickList, resolveBarcode, searchSeries, seriesInYears, shoppingList, tripTotals, verdictLines, type Bought, type ShopLib, type Subject } from './verdict.ts';
 
 const axis = { id: 7, title: 'Axis', run: null, publisher: 'Marvel', start_year: 2014, end_year: 2014, total_issues: 9 };
 const saga = { id: 9, title: 'Saga', run: null, publisher: 'Image', start_year: 2012, end_year: null, total_issues: null };
@@ -121,4 +121,15 @@ test('series found by name can be narrowed to the years they came out in', () =>
   assert.deepEqual(seriesInYears(all, '1970', '1963'), [old, bronze], 'either way round');
   assert.deepEqual(seriesInYears(all, '', '1965'), [old]);
   assert.deepEqual(seriesInYears(all, '2024', ''), [running]);
+});
+
+test('a series\u2019 issues can be narrowed to a range of numbers', () => {
+  const list = ['1', '1.1', '9', '10', '20', '20.1', '181A', 'Annual 1'].map((number) => ({ number }));
+  const pick = (from: string, to: string) => issuesInRange(list, from, to).map((c) => c.number);
+  assert.equal(issuesInRange(list, '', ''), list);
+  assert.deepEqual(pick('1', '9'), ['1', '1.1', '9']);
+  assert.deepEqual(pick('10', '20'), ['10', '20', '20.1']);
+  assert.deepEqual(pick('20', ''), ['20', '20.1', '181A']);
+  assert.deepEqual(pick('', '9'), ['1', '1.1', '9']);
+  assert.deepEqual(issueRange('100', '1'), { lo: 100, hi: null }, 'the last number is still being typed');
 });
