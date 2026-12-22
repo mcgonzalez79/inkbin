@@ -7,11 +7,12 @@
 import { comicTitle, deleteAndOffer, openSheet, thumb } from './comic';
 import { showMessage } from './undo';
 import { h } from './dom';
-import { createBox, deleteBox, moveCopies, saveBoxOrder, signComics, updateBox, type Library } from './library';
+import { createBox, deleteBox, moveCopies, pinBox, saveBoxOrder, setDefaultBox, signComics, updateBox, type Library } from './library';
 import {
   BOX_HOLDS,
   BOX_TYPES,
   boxIdOf,
+  boxMatches,
   boxSummaries,
   boxTypeLabel,
   labelText,
@@ -20,7 +21,9 @@ import {
   FILTER_FIELDS,
   matches,
   money,
-  moveBox,
+  placeBox,
+  LABEL_COLORS,
+  defaultBox,
   NO_FILTERS,
   searchTokens,
   sortComics,
@@ -34,7 +37,9 @@ import {
   type BoxSummary,
   type BoxType,
   type Comic,
+  type LabelColor,
 } from './model';
+import { keySticker } from './key';
 
 export interface BoxHooks {
   /** Reloads the collection and redraws. */
@@ -79,48 +84,61 @@ function errorLine() {
 
 // ---------------------------------------------------------------- all boxes
 
+/** What is typed in the Boxes search, and whether boxes are being arranged. Kept across redraws. */
+const list = { query: '', arranging: false };
+/** Leaving the page ends arranging. */
+export const stopArranging = () => void (list.arranging = false);
+
+const colorClass = (b: Box) => (b.label_color ? ` label--${b.label_color}` : '');
+
+/** "Pinned" and "New scans go here", under a box's name. */
+const boxTags = (b: Box): Node | string =>
+  b.pinned || b.is_default
+    ? h('span', { class: 'box-tags' }, b.pinned ? h('b', { class: 'mark mark--pin' }, 'Pinned') : '', b.is_default ? h('b', { class: 'mark mark--want' }, 'New scans go here') : '')
+    : '';
+
 export function boxesPage(lib: Library, hooks: BoxHooks): Array<Node | string> {
   const sums = boxSummaries(lib.boxes, lib.comics);
-  const error = errorLine();
   const movable = sums.filter((s) => s.box.type !== 'inbox_bin');
+  if (movable.length < 2) list.arranging = false;
+  if (list.arranging) return arrangePage(lib, sums, hooks);
 
-  const order = async (b: Box, by: -1 | 1) => {
-    try {
-      await saveBoxOrder(moveBox(lib.boxes, b.id, by));
-      await hooks.changed();
-    } catch (e) {
-      error.show(e);
-    }
-  };
-
-  const card = (s: BoxSummary) => {
-    const i = movable.indexOf(s);
-    const arrows =
-      s.box.type === 'inbox_bin' || movable.length < 2
-        ? ''
-        : h(
-            'div',
-            { class: 'box-order' },
-            h('button', { class: 'btn btn--small', type: 'button', disabled: i === 0, 'aria-label': `Move ${s.box.name} up`, onclick: () => void order(s.box, -1) }, '\u2191'),
-            h('button', { class: 'btn btn--small', type: 'button', disabled: i === movable.length - 1, 'aria-label': `Move ${s.box.name} down`, onclick: () => void order(s.box, 1) }, '\u2193'),
-          );
-    return h(
+  const card = (s: BoxSummary) =>
+    h(
       'div',
-      { class: `box-card${s.box.type === 'inbox_bin' ? ' box-card--inbox' : ''}` },
+      { class: `box-card${s.box.type === 'inbox_bin' ? ' box-card--inbox' : ''}${colorClass(s.box)}` },
       h(
         'a',
         { class: 'box-card-main', href: boxHref(s.box) },
         h('strong', {}, s.box.name),
+        boxTags(s.box),
         h('span', { class: 'small muted' }, sub(s.box)),
         h('span', { class: 'small' }, `${plural(s.comics.length, 'comic')}${s.value ? '' : ', no values yet'}`),
         s.lines.length
           ? h('span', { class: 'small muted box-peek' }, s.lines.slice(0, 3).map((l) => l.name).join(', ') + (s.lines.length > 3 ? `, and ${s.lines.length - 3} more` : ''))
           : '',
+        s.box.notes ? h('span', { class: 'small box-peek' }, `Notes: ${s.box.notes.replace(/\s+/g, ' ')}`) : '',
         fullness(s),
       ),
-      h('div', { class: 'box-side' }, s.value ? h('div', { class: 'val' }, money(s.value)) : '', arrows),
+      s.value ? h('div', { class: 'box-side' }, h('div', { class: 'val' }, money(s.value))) : '',
     );
-  };
+
+  const find = h('input', {
+    id: 'boxes-find',
+    type: 'search',
+    class: 'search',
+    placeholder: 'Search boxes: closet, saga, for sale',
+    'aria-label': 'Search your boxes by name, place, notes or series',
+    autocomplete: 'off',
+    enterkeyhint: 'search',
+  }) as HTMLInputElement;
+  find.value = list.query;
+  find.addEventListener('input', () => {
+    list.query = find.value;
+    hooks.redraw();
+  });
+  const tokens = movable.length > 1 ? searchTokens(list.query) : [];
+  const shown = tokens.length ? sums.filter((s) => boxMatches(s, tokens)) : sums;
 
   const inbox = sums.find((s) => s.box.type === 'inbox_bin');
   return [
@@ -128,16 +146,177 @@ export function boxesPage(lib: Library, hooks: BoxHooks): Array<Node | string> {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'result-head' }, h('h2', {}, 'Your boxes'), h('button', { class: 'btn btn--primary btn--small', type: 'button', onclick: () => boxSheet(null, lib.boxes, hooks) }, 'New box')),
+      h(
+        'div',
+        { class: 'result-head' },
+        h('h2', {}, 'Your boxes'),
+        h(
+          'div',
+          { class: 'tray-buttons' },
+          movable.length > 1
+            ? h(
+                'button',
+                {
+                  class: 'btn btn--small',
+                  type: 'button',
+                  onclick: () => {
+                    list.arranging = true;
+                    list.query = '';
+                    hooks.redraw();
+                  },
+                },
+                'Arrange',
+              )
+            : '',
+          h('button', { class: 'btn btn--primary btn--small', type: 'button', onclick: () => boxSheet(null, lib.boxes, hooks) }, 'New box'),
+        ),
+      ),
       movable.length
-        ? h('p', { class: 'muted small' }, 'New comics land in the inbox bin. Open a box to see what\u2019s inside, move comics, or copy a label for its end.')
+        ? h('p', { class: 'muted small' }, 'Open a box to see what\u2019s inside, move comics, or pin it to the top while you\u2019re filling it.')
         : h(
             'p',
             { class: 'note' },
             `Everything is in your inbox bin${inbox?.comics.length ? ` (${plural(inbox.comics.length, 'comic')})` : ''}. Make a box for each long box or short box on your shelf, then put comics away into them.`,
           ),
+      movable.length > 1 ? h('div', { class: 'box-find search-bar' }, find) : '',
+      tokens.length && !shown.length ? h('p', { class: 'muted', role: 'status' }, 'No box matches.') : '',
+      ...shown.map(card),
+    ),
+  ];
+}
+
+/** Arranging boxes: drag one by its handle, or use the arrows. Every move is saved as it is made. */
+function arrangePage(lib: Library, sums: BoxSummary[], hooks: BoxHooks): Array<Node | string> {
+  const error = errorLine();
+  const said = h('p', { class: 'visually-hidden', role: 'status' });
+  let saving: Promise<void> = Promise.resolve();
+
+  /** Saves the box's new place. Moves made while one is saving wait their turn. */
+  const place = (b: Box, to: number) => {
+    const changes = placeBox(lib.boxes, b.id, to);
+    if (!changes.length) return;
+    for (const c of changes) lib.boxes.find((x) => x.id === c.id)!.sort_order = c.sort_order;
+    lib.boxes = sortBoxes(lib.boxes);
+    error.hide();
+    saving = saving
+      .then(() => saveBoxOrder(changes))
+      .catch(async (e) => {
+        // Show the order the account really has.
+        await hooks.changed();
+        showMessage(e instanceof Error ? e.message : 'Could not save the order.');
+      });
+  };
+
+  /** A group of boxes that move among themselves: the pinned ones, or the rest. */
+  const group = (boxes: BoxSummary[]) => {
+    const el = h('ol', { class: 'arrange' });
+    const rows = () => [...el.children] as HTMLElement[];
+    const arrowsNow = () =>
+      rows().forEach((r, i, all) => {
+        (r.querySelector('.arrange-up') as HTMLButtonElement).disabled = i === 0;
+        (r.querySelector('.arrange-down') as HTMLButtonElement).disabled = i === all.length - 1;
+      });
+    for (const { box, comics } of boxes) {
+      const step = (by: -1 | 1) => (e: Event) => {
+        const all = rows();
+        const to = all.indexOf(row) + by;
+        if (to < 0 || to >= all.length) return;
+        if (by < 0) all[to].before(row);
+        else all[to].after(row);
+        arrowsNow();
+        place(box, to);
+        said.textContent = `${box.name} is now ${to + 1} of ${all.length}.`;
+        // Moving a row drops the keyboard's place in it.
+        const btn = e.currentTarget as HTMLButtonElement;
+        (btn.disabled ? (row.querySelector('.arrange-buttons button:not(:disabled)') as HTMLButtonElement | null) : btn)?.focus();
+      };
+      const handle = h('span', { class: 'arrange-handle', 'aria-hidden': 'true' }, '\u2261');
+      const row = h(
+        'li',
+        { class: `arrange-row${colorClass(box)}` },
+        handle,
+        h('span', { class: 'arrange-name' }, h('strong', {}, box.name), h('small', { class: 'muted' }, [box.location, plural(comics.length, 'comic')].filter(Boolean).join(', '))),
+        h(
+          'span',
+          { class: 'arrange-buttons' },
+          h('button', { class: 'btn btn--small arrange-up', type: 'button', 'aria-label': `Move ${box.name} up`, onclick: step(-1) }, '\u2191'),
+          h('button', { class: 'btn btn--small arrange-down', type: 'button', 'aria-label': `Move ${box.name} down`, onclick: step(1) }, '\u2193'),
+        ),
+      );
+      handle.addEventListener('pointerdown', (down) => {
+        if (down.button !== 0) return;
+        down.preventDefault();
+        const from = rows().indexOf(row);
+        row.classList.add('dragging');
+        // Listening on the window: a row moved in the page loses a captured pointer in some browsers.
+        const move = (e: PointerEvent) => {
+          if (e.pointerId !== down.pointerId) return;
+          const others = rows().filter((r) => r !== row);
+          const next = others.find((r) => {
+            const at = r.getBoundingClientRect();
+            return e.clientY < at.top + at.height / 2;
+          });
+          if (next ? row.nextElementSibling !== next : el.lastElementChild !== row) {
+            if (next) next.before(row);
+            else el.append(row);
+          }
+          // Near the edge of the screen, the page follows.
+          const edge = 70;
+          if (e.clientY < edge) window.scrollBy(0, -12);
+          else if (e.clientY > window.innerHeight - edge) window.scrollBy(0, 12);
+        };
+        const end = (e: PointerEvent) => {
+          if (e.pointerId !== down.pointerId) return;
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', end);
+          window.removeEventListener('pointercancel', end);
+          row.classList.remove('dragging');
+          arrowsNow();
+          const to = rows().indexOf(row);
+          if (to !== from) place(box, to);
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', end);
+        window.addEventListener('pointercancel', end);
+      });
+      el.append(row);
+    }
+    arrowsNow();
+    return el;
+  };
+
+  const inbox = sums.find((s) => s.box.type === 'inbox_bin');
+  const pinned = sums.filter((s) => s.box.type !== 'inbox_bin' && s.box.pinned);
+  const rest = sums.filter((s) => s.box.type !== 'inbox_bin' && !s.box.pinned);
+  return [
+    h(
+      'section',
+      { class: 'section' },
+      h(
+        'div',
+        { class: 'result-head' },
+        h('h2', {}, 'Arrange boxes'),
+        h(
+          'button',
+          {
+            class: 'btn btn--primary btn--small',
+            type: 'button',
+            onclick: async () => {
+              await saving;
+              list.arranging = false;
+              hooks.redraw();
+            },
+          },
+          'Done',
+        ),
+      ),
+      h('p', { class: 'muted small' }, `Drag a box by its handle, or use the arrows.${inbox ? ` ${inbox.box.name} always stays first.` : ''}`),
       error.el,
-      ...sums.map(card),
+      said,
+      pinned.length ? h('h3', { class: 'arrange-head' }, 'Pinned') : '',
+      pinned.length ? group(pinned) : '',
+      pinned.length && rest.length ? h('h3', { class: 'arrange-head' }, 'Other boxes') : '',
+      rest.length ? group(rest) : '',
     ),
   ];
 }
@@ -209,7 +388,7 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
     });
     return sel;
   });
-  const check = (k: 'review' | 'years', label: string) => {
+  const check = (k: 'review' | 'years' | 'keys', label: string) => {
     const box = h('input', { type: 'checkbox', id: `box-flt-${k}` }) as HTMLInputElement;
     box.checked = f.filters[k];
     box.addEventListener('change', () => {
@@ -224,7 +403,7 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
     h('summary', {}, filtersActive(f.filters) ? 'Filter and sort (filtered)' : 'Filter and sort'),
     h('label', { class: 'field' }, h('span', {}, 'Sort'), sort),
     h('div', { class: 'filter-grid' }, ...selects),
-    h('div', { class: 'filter-checks' }, check('review', 'Needs review'), check('years', 'Year not verified')),
+    h('div', { class: 'filter-checks' }, check('review', 'Needs review'), check('years', 'Year not verified'), check('keys', 'Key issues')),
   ) as HTMLDetailsElement;
   details.open = f.open;
   details.addEventListener('toggle', () => (f.open = details.open));
@@ -259,11 +438,33 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
         )
       : '';
   const copyNote = h('span', { class: 'small muted', role: 'status' });
+  const toggle = (label: string, save: () => Promise<void>) =>
+    h(
+      'button',
+      {
+        class: 'btn btn--small',
+        type: 'button',
+        onclick: async (e: Event) => {
+          const btn = e.currentTarget as HTMLButtonElement;
+          btn.disabled = true;
+          try {
+            await save();
+            await hooks.changed();
+          } catch (err) {
+            copyNote.textContent = err instanceof Error ? err.message : 'Could not save it.';
+            btn.disabled = false;
+          }
+        },
+      },
+      label,
+    );
 
   const tools = h(
     'div',
     { class: 'tray-buttons' },
     h('button', { class: 'btn btn--small', type: 'button', onclick: () => boxSheet(b, lib.boxes, hooks, s.comics.length) }, 'Edit box'),
+    b.type === 'inbox_bin' ? '' : toggle(b.pinned ? 'Unpin' : 'Pin to top', () => pinBox(b, !b.pinned)),
+    b.pinned && b.type !== 'inbox_bin' ? toggle(b.is_default ? 'Stop putting scans here' : 'Put new scans here', () => setDefaultBox(b, !b.is_default)) : '',
     s.comics.length
       ? h(
           'button',
@@ -312,10 +513,36 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
   let bar: Node | string = '';
   if (pick) {
     const count = pick.ids.size;
+    // Putting comics away: the box being filled is one tap, any other is behind Another box.
+    const usual = b.type === 'inbox_bin' ? defaultBox(lib.boxes) : null;
+    const usualBtn = usual
+      ? h(
+          'button',
+          {
+            class: 'btn btn--primary btn--small',
+            type: 'button',
+            disabled: count === 0,
+            onclick: async (e: Event) => {
+              (e.currentTarget as HTMLButtonElement).disabled = true;
+              const ids = [...pick.ids];
+              try {
+                await moveCopies(ids, usual.id);
+                picking = null;
+                await hooks.changed();
+                showMessage(`${plural(ids.length, 'comic')} now in ${usual.name}.`);
+              } catch (err) {
+                showMessage(err instanceof Error ? err.message : 'Could not move them.');
+                redraw();
+              }
+            },
+          },
+          count ? `Move ${count} to ${usual.name}` : 'Tick comics',
+        )
+      : '';
     const moveBtn = h(
       'button',
       {
-        class: 'btn btn--primary btn--small',
+        class: `btn btn--small${usual ? '' : ' btn--primary'}`,
         type: 'button',
         disabled: count === 0,
         onclick: () =>
@@ -328,7 +555,7 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
             },
           }),
       },
-      count ? `Move ${plural(count, 'comic')}\u2026` : 'Tick comics',
+      usual ? 'Another box\u2026' : count ? `Move ${plural(count, 'comic')}\u2026` : 'Tick comics',
     );
     const chosen = s.comics.filter((c) => pick.ids.has(c.id));
     const deleteBtn = h(
@@ -360,6 +587,7 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
     bar = h(
       'div',
       { class: 'pick-bar' },
+      usualBtn,
       moveBtn,
       deleteBtn,
       h(
@@ -397,7 +625,7 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
     const meta = [c.publisher, c.year, c.variant].filter(Boolean).join(', ');
     const body = [
       thumb(c),
-      h('div', {}, h('strong', {}, comicTitle(c) + (c.needsReview ? ' (check)' : '')), meta ? h('div', { class: 'small muted' }, meta) : ''),
+      h('div', {}, h('strong', {}, comicTitle(c) + (c.needsReview ? ' (check)' : '')), c.isKey ? h('div', { class: 'small key-line' }, keySticker(), c.keyReason ? ` ${c.keyReason}` : '') : '', meta ? h('div', { class: 'small muted' }, meta) : ''),
       h('div', { class: 'val' }, c.value ? money(c.value) : ''),
     ];
     if (!pick) return h('button', { class: 'item', type: 'button', onclick: () => hooks.openComic(c) }, ...body);
@@ -421,13 +649,15 @@ export function boxPage(lib: Library, id: number, hooks: BoxHooks): Array<Node |
     ),
     h(
       'div',
-      { class: 'pulled pulled--box' },
+      { class: `pulled pulled--box${colorClass(b)}` },
       h('h2', {}, b.name),
+      boxTags(b),
       h('p', {}, sub(b)),
       h('div', { class: 'sticker' }, money(s.value), h('small', {}, s.value ? 'estimated value' : 'no values yet')),
     ),
     h('p', {}, `${plural(s.comics.length, 'comic')} in this ${b.type === 'inbox_bin' ? 'bin' : 'box'}.`),
     fullness(s),
+    b.notes ? h('div', { class: 'note box-notes' }, b.notes) : '',
     tools,
     lines,
     findArea,
@@ -452,6 +682,17 @@ export function boxSheet(box: Box | null, boxes: Box[], hooks: BoxHooks & { open
   name.addEventListener('input', () => (typedName = true));
   const location = h('input', { name: 'location', autocomplete: 'off', maxlength: '80', placeholder: 'for example Closet shelf 2' }) as HTMLInputElement;
   location.value = box?.location ?? '';
+  const notes = h('textarea', { name: 'notes', rows: '4', maxlength: '2000', placeholder: 'for example: bagged and boarded, for sale, needs new dividers' }) as HTMLTextAreaElement;
+  notes.value = box?.notes ?? '';
+  let color: LabelColor | null = box?.label_color ?? null;
+  const swatches = [null, ...LABEL_COLORS].map((c) => {
+    const btn = h('button', { class: `swatch${c ? ` label--${c}` : ' swatch--none'}`, type: 'button', 'aria-label': c ?? 'No color', title: c ?? 'No color', 'aria-pressed': String(c === color) });
+    btn.addEventListener('click', () => {
+      color = c;
+      for (const other of swatches) other.setAttribute('aria-pressed', String(other === btn));
+    });
+    return btn;
+  });
   const error = errorLine();
 
   const typeButtons = BOX_TYPES.filter(([k]) => k !== 'inbox_bin').map(([k, label]) => {
@@ -499,7 +740,7 @@ export function boxSheet(box: Box | null, boxes: Box[], hooks: BoxHooks & { open
         e.preventDefault();
         save.disabled = true;
         error.hide();
-        const input = { name: name.value, type, location: location.value };
+        const input = { name: name.value, type, location: location.value, notes: notes.value, color };
         try {
           if (box) {
             await updateBox(box, input, boxes);
@@ -522,6 +763,8 @@ export function boxSheet(box: Box | null, boxes: Box[], hooks: BoxHooks & { open
     typeField,
     h('label', { class: 'field' }, h('span', {}, 'Name'), name),
     h('label', { class: 'field' }, h('span', {}, 'Shelf or location'), location, h('small', { class: 'muted' }, 'Optional. Where the box lives, so you can find it.')),
+    h('div', { class: 'field' }, h('span', {}, 'Label color'), h('div', { class: 'swatches', role: 'group', 'aria-label': 'Label color' }, ...swatches)),
+    h('label', { class: 'field' }, h('span', {}, 'Notes'), notes, h('small', { class: 'muted' }, 'Optional. You can search your boxes by what you write here.')),
     error.el,
     h('div', { class: 'row' }, save, h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'), del),
   );

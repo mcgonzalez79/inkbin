@@ -7,13 +7,15 @@
 
 import { describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode';
 import { beeper, cameraProblem, openCamera, type Camera } from './camera';
-import { choiceButton, nameList, openSheet, sheetHead } from './comic';
+import { choiceButton, openSheet, sheetHead } from './comic';
 import { warmUpDecoder } from './decoder';
+import { detailSection, issueSections, topFacts } from './details';
 import { zoomable, type FullPicture } from './cover-view';
 import { h } from './dom';
 import { databaseSeries, fullUrl, issueCover, loadLibrary, removeWantRow, savedIssue, signComics, thumbUrl, type Library } from './library';
 import { runLookup, runSeriesLookup, type Candidate, type Credit, type FoundSeries, type LookupRequest, type LookupResponse, type SavedIssue, type SeriesRequest, type SeriesResponse } from './lookup';
-import { creatorLines, sameRun } from './missinginfo';
+import { keySticker } from './key';
+import { sameRun } from './missinginfo';
 import { boxIdOf, norm, plural, type Comic } from './model';
 import { dequeue, enqueue, isPending, onQueueChange, queueItems, retryAll } from './queue';
 import { supabase } from './supabase';
@@ -43,14 +45,18 @@ import {
   subjectOfIssue,
   tripTotals,
   filingName,
+  coverMark,
+  findSeries as ownSeries,
   issueOrder,
   issueRange,
   issuesInRange,
   seriesInYears,
+  titleYear,
   verdictLines,
   type Bought,
   type PickSeries,
   type ShopLib,
+  type Show,
   type Subject,
   type Verdict,
 } from './verdict';
@@ -429,6 +435,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     } else if (s) {
       const saved = s.seriesId && navigator.onLine ? await savedIssue(s.seriesId, s.issue).catch(() => null) : null;
       r = saved ? { status: 'match', issue: saved } : await lookUp({ series: s.title, issue: s.issue, run: s.run, publisher: s.publisher });
+      // The year typed after the name may be the comic's, not the one its series began.
+      if (r.status === 'none' && s.run && !s.seriesKey) r = await lookUp({ series: s.title, issue: s.issue, publisher: s.publisher });
       const same = r.status === 'choices' ? sameRun(r.choices, s.run) : null;
       if (same) r = await lookUp({ pick: { source: same.source, id: same.id } });
     } else return;
@@ -576,6 +584,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     card.hidden = true;
     card.replaceChildren();
     holdCamera();
+    // Bought or wanted just now: the stickers on the covers behind follow.
+    issues?.redraw?.();
   }
 
   /** Ignores taps in the moment after a new card replaces the one the finger was aimed at. */
@@ -615,25 +625,28 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const body = h('div', {});
     const fill = (issue: SavedIssue | null) => {
       const s = issue?.series ?? copy?.db;
-      const oneYear = s?.end_year === s?.start_year || (!s?.end_year && s?.total_issues === 1);
-      const years = s?.start_year ? (oneYear ? String(s.start_year) : `${s.start_year}\u2013${s.end_year ?? ''}`) : '';
       const characters = issue?.characters?.length ? issue.characters : (copy?.characters ?? []);
-      const rows: Array<[string, Node | string | null | undefined]> = [
-        ['Cover date', issue?.cover_date ?? copy?.coverDate],
-        ['Publisher', issue?.series.publisher ?? copy?.publisher],
-        ['Series', [years, s?.total_issues ? plural(s.total_issues, 'issue') : ''].filter(Boolean).join(', ')],
-        ['Variant', issue?.variant ?? copy?.variant],
-        ['Printing', issue && issue.printing > 1 ? String(issue.printing) : ''],
-        ['Genre', (issue?.genres?.length ? issue.genres : (copy?.genres ?? [])).join(', ')],
-        ...creatorLines(issue?.creators ?? []),
-        ['Characters', characters.length ? nameList(characters) : ''],
-        ['Your notes', copy?.notes],
-        ['Barcode', item.digits || issue?.upc || copy?.upc],
-      ];
+      const key = item.subject ? (verdictOf(item)?.key ?? null) : null;
       const src = (copy && thumbUrl(copy)) || item.cover;
       body.replaceChildren(
-        h('div', { class: 'card-top' }, picture(src, name, fullPicture(item, copy)), h('div', {}, h('h2', {}, name))),
-        h('div', { class: 'vrows' }, ...rows.flatMap(([k, val]) => (val ? [h('div', { class: 'vrow' }, h('span', {}, k), h('span', {}, val))] : []))),
+        h('div', { class: 'card-top' }, picture(src, name, fullPicture(item, copy)), h(
+          'div',
+          {},
+          h('h2', {}, name),
+          key !== null ? h('p', { class: 'key-line' }, keySticker(), key ? ` ${key}` : '') : '',
+          topFacts({ coverDate: issue?.cover_date ?? copy?.coverDate, publisher: issue?.series.publisher ?? copy?.publisher, series: s }),
+        )),
+        detailSection('Your copy', [['Notes', copy?.notes]]),
+        ...issueSections(
+          issue?.creators,
+          [
+            ['Variant', issue?.variant ?? copy?.variant],
+            ['Printing', issue && issue.printing > 1 ? String(issue.printing) : ''],
+            ['Genre', (issue?.genres?.length ? issue.genres : (copy?.genres ?? [])).join(', ')],
+          ],
+          characters,
+          item.digits || issue?.upc || copy?.upc,
+        ),
         item.credit
           ? h('p', { class: 'credit' }, 'Data from ', h('a', { href: item.credit.url, target: '_blank', rel: 'noopener' }, item.credit.name), item.credit.license ? `, ${item.credit.license}` : '', '.')
           : '',
@@ -759,6 +772,11 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
                     drawCard();
                     void identify(item, { pick: { source: ch.source, id: ch.id, ...(item.digits ? { upc: item.digits } : {}) } });
                   }) as unknown as () => void,
+                  coverMark(
+                    { seriesKey: null, seriesId: null, title: ch.series, run: ch.startYear ? String(ch.startYear) : '', publisher: ch.publisher ?? '', issue: ch.number, variant: '' },
+                    shopLib(),
+                    bought(),
+                  ),
                 ),
               ),
             )
@@ -1149,6 +1167,10 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     /** Issue numbers typed above the covers. */
     from: string;
     to: string;
+    /** All its covers, the ones you don't have, or the ones you do. */
+    show: Show;
+    /** Pages it may still read by itself to find ones you don't have, until Show more is tapped. */
+    reads: number;
     /** Redraws only the covers, so the boxes above keep the keyboard. */
     redraw?: () => boolean;
   }
@@ -1168,10 +1190,18 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     found = f;
     issues = null;
     fillTyped?.();
-    const r = await lookUpSeries({ find: query });
+    const { title, year, maybe } = titleYear(query);
+    let r = await lookUpSeries({ find: maybe ? query : title });
+    const split = !!year && (!maybe || r.status === 'none');
+    if (maybe && split) r = await lookUpSeries({ find: title });
     f.busy = false;
     if (r.status === 'series') {
       f.series = r.series;
+      // The year typed: the series that began then first, and only the ones coming out then, if any did.
+      if (split) {
+        f.series = [...r.series].sort((a, b) => Number(String(b.startYear) === year) - Number(String(a.startYear) === year));
+        if (seriesInYears(f.series, year, '').length) f.from = year;
+      }
       f.total = r.total;
       f.credit = r.credit;
     } else f.message = problem(r);
@@ -1182,16 +1212,28 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const { lo, hi } = issueRange(i.from, i.to);
     return lo !== null || hi !== null;
   };
+  /** An issue of the series whose covers are open. */
+  const subjectIn = (s: PickSeries, issue: string): Subject => ({ seriesKey: s.key || null, seriesId: s.seriesId, title: s.title, run: s.run, publisher: s.publisher, issue, variant: '' });
+  /** The covers read so far that fit the numbers typed, leaving out the ones you have when only missing ones show. */
+  const coversOf = (i: Issues): Candidate[] => {
+    const kept = issuesInRange(i.list, i.from, i.to);
+    if (i.show !== 'missing') return kept;
+    const [mine, got] = [shopLib(), bought()];
+    return kept.filter((c) => !coverMark(subjectIn(i.series, c.number), mine, got).have);
+  };
+  /** Pages read by themselves for Missing: enough for a screenful in most runs, without asking for a whole long run. */
+  const READS = 3;
   /** The database has a next page, and what is asked for isn't all here yet. */
   const wantsMore = (i: Issues) => {
-    if (!i.next) return false;
+    // The ones you have come from your own collection.
+    if (!i.next || i.show === 'owned') return false;
     const { hi } = issueRange(i.from, i.to);
     // They come oldest first, so once the last number is here the rest are later.
     if (hi !== null) return !i.list.some((c) => (issueOrder(c.number) ?? 0) >= hi);
-    return issuesInRange(i.list, i.from, i.to).length < i.shown;
+    return coversOf(i).length < i.shown;
   };
 
-  const startIssues = (series: PickSeries, of: Issues['of'] = null): Issues => ({ of, series, busy: true, message: '', list: [], total: 0, next: null, credit: null, shown: COVERS, from: '', to: '' });
+  const startIssues = (series: PickSeries, of: Issues['of'] = null): Issues => ({ of, series, busy: true, message: '', list: [], total: 0, next: null, credit: null, shown: COVERS, from: '', to: '', show: 'all', reads: READS });
 
   /** Finds one of your series in the database: by its saved id, else by name and start year. */
   async function placeSeries(s: PickSeries): Promise<Issues['of'] | string> {
@@ -1230,14 +1272,14 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       i.credit = r.credit;
     } else i.message = problem(r);
     if (issues !== i || closed) return;
-    // A range further on: keep reading until it's here.
-    if (!i.message && ranged(i) && wantsMore(i)) void loadIssues(i);
+    // A range further on: keep reading until it's here. Missing ones: read a few more pages.
+    if (!i.message && wantsMore(i) && (ranged(i) || (i.show === 'missing' && i.reads-- > 0))) void loadIssues(i);
     else redraw();
   }
 
   /** The verdict for an issue tapped among a series' covers. */
   function checkIssue(s: PickSeries, c: Candidate) {
-    const subject: Subject = { seriesKey: s.key || null, seriesId: s.seriesId, title: s.title, run: s.run, publisher: s.publisher, issue: c.number, variant: '' };
+    const subject = subjectIn(s, c.number);
     const { digits } = typed;
     typed.digits = '';
     const item = remember({ id: newId(), at: Date.now(), digits, state: 'known', subject, cover: c.image });
@@ -1249,7 +1291,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   const checkTyped = (s: PickSeries) => {
     const issue = typed.number.trim().replace(/^#\s*/, '');
-    const subject: Subject = { seriesKey: s.key || null, seriesId: s.seriesId, title: s.title, run: s.run, publisher: s.publisher, issue, variant: '' };
+    const subject = subjectIn(s, issue);
     checkSubject(subject, typed.digits);
     // Ready for the next one from the same series.
     typed.number = '';
@@ -1386,7 +1428,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         h('h3', { class: 'shop-publisher shop-found' }, `Series named \u201c${f.query}\u201d`),
         f.busy ? h('p', { class: 'muted' }, 'Looking\u2026') : '',
         f.message ? h('p', { class: 'error' }, f.message) : '',
-        f.series.length > SERIES
+        f.series.length > SERIES || f.from || f.to
           ? h(
               'div',
               { class: 'field found-years', role: 'group', 'aria-label': 'Only series coming out in these years' },
@@ -1403,34 +1445,85 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
     /** The covers of the series picked there. */
     const issueList = (s: PickSeries, i: Issues): Array<Node | string> => {
-      const have = s.key ? (shopLib().series.find((x) => x.key === s.key)?.comics ?? []) : [];
-      const owned = (c: Candidate) => have.some((x) => sameIssue(x.issue, c.number));
+      /** One cover: from the database, or one of your own comics (then there may be no database entry read yet). */
+      interface Cover {
+        number: string;
+        entry: Candidate | null;
+        own: Comic | null;
+      }
+      const ownComics = () => ownSeries(shopLib(), subjectIn(s, ''))?.comics.filter((c) => c.issue) ?? [];
+      /** The ones you have, from your collection, so they show at once and with no signal. */
+      const ownCovers = (): Cover[] => {
+        const out: Cover[] = [];
+        for (const c of ownComics()) {
+          const same = out.find((x) => sameIssue(x.number, c.issue));
+          if (!same) out.push({ number: c.issue.replace(/^#/, ''), entry: i.list.find((e) => sameIssue(e.number, c.issue)) ?? null, own: c });
+          else if (!thumbUrl(same.own!) && thumbUrl(c)) same.own = c;
+        }
+        // Bought just now, and not in the loaded collection yet.
+        const [mine, got] = [shopLib(), bought()];
+        for (const e of i.list) if (!out.some((x) => sameIssue(x.number, e.number)) && coverMark(subjectIn(s, e.number), mine, got).have) out.push({ number: e.number, entry: e, own: null });
+        return issuesInRange(out, i.from, i.to).sort((a, b) => (issueOrder(a.number) ?? 1e9) - (issueOrder(b.number) ?? 1e9));
+      };
+      let signing = false;
       const under = h('div', {});
       const fillList = () => {
-        const kept = issuesInRange(i.list, i.from, i.to);
+        const kept: Cover[] = i.show === 'owned' ? ownCovers() : coversOf(i).map((c) => ({ number: c.number, entry: c, own: null }));
+        const [mine, got] = [shopLib(), bought()];
         const range = ranged(i);
-        const waiting = i.busy || !!i.message;
+        const waiting = i.show !== 'owned' && (i.busy || !!i.message);
+        const view = kept.slice(0, i.shown);
         const showMore = () => {
           i.shown += COVERS;
+          i.reads = READS;
           if (wantsMore(i)) void loadIssues(i);
           else fillList();
         };
+        const cover = (c: Cover) =>
+          choiceButton(
+            (c.own && thumbUrl(c.own)) || c.entry?.image || null,
+            `#${c.number}`,
+            c.entry?.coverDate ?? c.own?.coverDate ?? '',
+            () => (c.entry ? checkIssue(s, c.entry) : checkSubject(subjectIn(s, c.number))),
+            coverMark(subjectIn(s, c.number), mine, got),
+          );
+        const none =
+          i.show === 'missing'
+            ? i.next
+              ? `You have every issue up to #${i.list[i.list.length - 1]?.number ?? ''}.`
+              : range
+                ? 'You have every issue with those numbers.'
+                : 'You have every issue the database lists.'
+            : range
+              ? i.show === 'owned'
+                ? 'You have none with those numbers.'
+                : 'The database lists no issues with those numbers.'
+              : 'The database lists no issues for it.';
+        // From one number on, or without the ones you have, how many there are isn't known until the last page is here.
+        const open = i.show !== 'owned' && !!i.next && (i.show === 'missing' || (range && issueRange(i.from, i.to).hi === null));
+        const moreButton = (label: string) => h('button', { class: 'btn btn--small', type: 'button', onclick: showMore }, label);
         under.replaceChildren(
-          h(
-            'div',
-            { class: 'choices shop-issues' },
-            ...kept.slice(0, i.shown).map((c) => choiceButton(c.image, `#${c.number}`, [c.coverDate, owned(c) ? 'owned' : ''].filter(Boolean).join(' \u00b7 '), () => checkIssue(s, c))),
-          ),
-          i.busy ? h('p', { class: 'muted' }, 'Getting its issues\u2026') : '',
-          i.message ? h('p', { class: 'error' }, i.message, ' ', h('button', { class: 'linkish', type: 'button', onclick: () => void loadIssues(i) }, 'Try again')) : '',
-          !waiting && !kept.length ? h('p', { class: 'muted', role: 'status' }, range ? 'The database lists no issues with those numbers.' : 'The database lists no issues for it.') : '',
+          h('div', { class: 'choices shop-issues' }, ...view.map(cover)),
+          waiting && i.busy ? h('p', { class: 'muted' }, 'Getting its issues\u2026') : '',
+          waiting && i.message ? h('p', { class: 'error' }, i.message, ' ', h('button', { class: 'linkish', type: 'button', onclick: () => void loadIssues(i) }, 'Try again')) : '',
+          !waiting && !kept.length ? h('p', { class: 'muted', role: 'status' }, none) : '',
           waiting
             ? ''
-            : // From one number on, how many there are isn't known until the last page is here.
-              range && i.next && issueRange(i.from, i.to).hi === null
-              ? h('div', { class: 'choices-more' }, h('p', { class: 'muted small' }, `Showing ${Math.min(i.shown, kept.length)}.`), h('button', { class: 'btn btn--small', type: 'button', onclick: showMore }, 'Show more'))
-              : more(Math.min(i.shown, kept.length), range ? kept.length : i.total, showMore),
+            : open
+              ? h('div', { class: 'choices-more' }, kept.length ? h('p', { class: 'muted small' }, `Showing ${view.length}.`) : '', moreButton(kept.length ? 'Show more' : 'Look further'))
+              : more(view.length, range || i.show !== 'all' ? kept.length : i.total, showMore),
         );
+        // Your own covers need signed links; get them, then draw once more.
+        const unsigned = view.flatMap((c) => (c.own && !thumbUrl(c.own) && (c.own.ownPhoto || c.own.coverPath) ? [c.own] : []));
+        if (unsigned.length && !signing && navigator.onLine) {
+          signing = true;
+          void signComics(unsigned)
+            .then(() => {
+              if (issues === i && under.isConnected && unsigned.some((c) => thumbUrl(c))) fillList();
+            })
+            .catch(() => undefined)
+            .finally(() => (signing = false));
+        }
       };
       i.redraw = () => {
         // The first covers bring the boxes with them, so that is a whole redraw.
@@ -1465,11 +1558,36 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
               numberBox('to', { placeholder: 'last', 'aria-label': 'Last issue number' }),
             )
           : null;
+      const pick = (show: Show, label: string) =>
+        h(
+          'button',
+          {
+            class: 'btn btn--small',
+            type: 'button',
+            'aria-pressed': String(i.show === show),
+            onclick: (e: Event) => {
+              i.show = show;
+              i.shown = COVERS;
+              i.reads = READS;
+              for (const b of (e.currentTarget as HTMLElement).parentElement!.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+              if (!i.busy && !i.message && wantsMore(i)) void loadIssues(i);
+              else fillList();
+            },
+          },
+          label,
+        );
+      // With none of the series, every issue is a missing one.
+      const showing = ownComics().length
+        ? h('div', { class: 'show-row' }, h('span', { id: 'show-label' }, 'Show'), h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'show-label' }, pick('all', 'All'), pick('missing', 'Missing'), pick('owned', 'Owned')))
+        : '';
       fillList();
-      return [boxes ?? '', under, credit(i.credit)];
+      return [boxes ?? '', showing, under, credit(i.credit)];
     };
 
-    const other = (q: string): PickSeries => ({ key: '', name: q, title: q, run: '', publisher: '', seriesId: null, owned: 0, wanted: 0 });
+    const other = (q: string): PickSeries => {
+      const { title, year, maybe } = titleYear(q);
+      return { key: '', name: q, title: maybe ? q : title, run: maybe ? '' : year, publisher: '', seriesId: null, owned: 0, wanted: 0 };
+    };
     const fill = () => {
       const s = typed.series;
       if (s) {

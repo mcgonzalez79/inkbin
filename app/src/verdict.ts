@@ -98,6 +98,8 @@ export interface Verdict {
   otherCovers: Want[];
   /** The stretch of missing issues it falls in, for a full run you're collecting. */
   gap: [number, number] | null;
+  /** A copy you own is marked as a key issue: the reason, or empty when none was typed. */
+  key: string | null;
 }
 
 export function judge(s: Subject, lib: ShopLib, bought: Bought[] = []): Verdict {
@@ -121,14 +123,33 @@ export function judge(s: Subject, lib: ShopLib, bought: Bought[] = []): Verdict 
   const otherCovers = listed.filter((w) => !sameCover(w));
   const n = issueNumber(s.issue);
   const gap = !owned && series?.goal === 'full_run' && n !== null ? (series.missing.find(([a, b]) => n >= a && n <= b) ?? null) : null;
-  return { kind: wants.length || gap ? 'want' : owned ? 'have' : 'new', series, copies, boughtNow, wants, otherCovers, gap };
+  const marked = copies.filter((c) => c.isKey);
+  const key = marked.length ? (marked.find((c) => c.keyReason)?.keyReason ?? '') : null;
+  return { kind: wants.length || gap ? 'want' : owned ? 'have' : 'new', series, copies, boughtNow, wants, otherCovers, gap, key };
 }
+
+/** What the stickers on a cover say: how many you have, whether you want it, and whether it's a key. */
+export interface CoverMark {
+  have: number;
+  want: boolean;
+  key: boolean;
+}
+
+/** For a cover standing for the whole issue: wanting any cover of it counts as wanting it. */
+export function coverMark(s: Subject, lib: ShopLib, bought: Bought[] = []): CoverMark {
+  const v = judge(s, lib, bought);
+  return { have: v.copies.length + v.boughtNow, want: v.kind === 'want' || v.otherCovers.length > 0, key: v.key !== null };
+}
+
+/** Which of a series' covers are shown. */
+export type Show = 'all' | 'missing' | 'owned';
 
 const coverText = (w: Want) => (/cover|variant|printing/i.test(w.variant) ? w.variant : `${w.variant} cover`);
 
 /** Why, in short lines to read at arm's length. */
 export function verdictLines(v: Verdict): string[] {
   const out: string[] = [];
+  if (v.key !== null) out.push(v.key ? `Key issue: ${v.key.replace(/\.$/, '')}.` : 'Key issue.');
   if (v.gap && v.series) {
     const [a, b] = v.gap;
     out.push(a === b ? `Fills the gap at #${a}.` : `Fills a gap: you\u2019re missing ${rangeText([v.gap])}.`);
@@ -303,6 +324,16 @@ export function seriesInYears<T extends Pick<FoundSeries, 'startYear' | 'endYear
   if (a === null && b === null) return list;
   const [lo, hi] = [a ?? 0, b ?? a!].sort((x, y) => x - y);
   return list.filter((s) => s.startYear !== null && s.startYear <= hi && (s.endYear ?? (s.issues === 1 ? s.startYear : Infinity)) >= lo);
+}
+
+/**
+ * A year typed after a series' name, as series are named here: "Incredible Hulk (1974)".
+ * One without brackets may be part of the name ("Wonder Woman 1984"), so it is only a maybe.
+ */
+export function titleYear(query: string): { title: string; year: string; maybe: boolean } {
+  const q = query.replace(/\s+/g, ' ').trim();
+  const m = /^(.+?) ?\(((?:19|20)\d{2})\)$/.exec(q) ?? /^(.+) ((?:19|20)\d{2})$/.exec(q);
+  return m ? { title: m[1], year: m[2], maybe: !q.endsWith(')') } : { title: q, year: '', maybe: false };
 }
 
 /** The numbers typed as an issue range. A last number below the first is still being typed, so it counts as empty. */

@@ -2,11 +2,13 @@
 // and the series page (collecting goal, run map, issue grid). Routes live in the URL hash
 // so the phone's back gesture works: #/ for home, #/series/<key> for a series.
 
-import { boxesPage, boxPage, moveSheet, signBox, type BoxHooks } from './boxes';
+import { boxesPage, boxPage, moveSheet, signBox, stopArranging, type BoxHooks } from './boxes';
 import { comicTitle, deleteAndOffer, editComic, showComic, thumb, type ComicContext } from './comic';
 import { showMissing, type MissingHooks } from './missing';
 import { showMessage } from './undo';
 import { h } from './dom';
+import { setWholeRuns, wholeRuns } from './prefs';
+import { keySticker } from './key';
 import { addWants, confirmAllReviews, loadInboxSeen, removeWant, loadLibrary, saveInboxSeen, setFeatured, setGoal, setGoals, signComics, type Library } from './library';
 import { goalSheet, startReview } from './review';
 import { loadSamples, removeSamples, sampleRunning, showSampleProgress } from './samples';
@@ -131,6 +133,13 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     openComic: (c) => void showComic(c, ctx),
     openSeries: (s) => openSeries(s),
     openYears: (list) => void openYears(list),
+    openKeys: () => {
+      state.query = '';
+      state.filters = { ...NO_FILTERS, keys: true };
+      filtersOpen = false;
+      location.hash = '#/';
+      window.scrollTo(0, 0);
+    },
     changed: () => reload(),
   };
 
@@ -177,27 +186,6 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   const openGoals = (list: Series[], intro?: string) =>
     goalSheet({ series: list, changed: reload, intro, latest: () => lib?.series ?? [] });
   const openYears = (list: Series[]) => checkYears({ series: list, changed: reload });
-
-  /** Just what I have series showing their whole run. Kept on this device; hidden by default. */
-  const WHOLE_KEY = 'inkbin-whole-run';
-  const wholeRuns = new Set<string>(
-    (() => {
-      try {
-        return JSON.parse(localStorage.getItem(WHOLE_KEY) ?? '[]') as string[];
-      } catch {
-        return [];
-      }
-    })(),
-  );
-  const setWholeRun = (key: string, on: boolean) => {
-    if (on) wholeRuns.add(key);
-    else wholeRuns.delete(key);
-    try {
-      localStorage.setItem(WHOLE_KEY, JSON.stringify([...wholeRuns]));
-    } catch {
-      // Private browsing: it lasts until the page reloads.
-    }
-  };
 
   let stopped = false;
   /** Select mode on a series page. */
@@ -626,7 +614,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       });
       return sel;
     });
-    const check = (k: 'review' | 'years', label: string) => {
+    const check = (k: 'review' | 'years' | 'keys', label: string) => {
       const box = h('input', { type: 'checkbox', id: `flt-${k}` }) as HTMLInputElement;
       box.checked = state.filters[k];
       box.addEventListener('change', () => {
@@ -642,7 +630,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       h('summary', {}, filtersActive(state.filters) ? 'Filter and sort (filtered)' : 'Filter and sort'),
       h('label', { class: 'field' }, h('span', {}, 'Sort'), sort),
       h('div', { class: 'filter-grid' }, ...selects),
-      h('div', { class: 'filter-checks' }, check('review', 'Needs review'), check('years', 'Year not verified')),
+      h('div', { class: 'filter-checks' }, check('review', 'Needs review'), check('years', 'Year not verified'), check('keys', 'Key issues')),
     ) as HTMLDetailsElement;
     details.open = filtersOpen;
     details.addEventListener('toggle', () => (filtersOpen = details.open));
@@ -712,6 +700,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
         'div',
         {},
         h('strong', {}, comicTitle(c) + (c.variant ? ` (${c.variant})` : '') + (c.needsReview ? ' (check)' : '')),
+        c.isKey ? h('div', { class: 'small key-line' }, keySticker(), c.keyReason ? ` ${c.keyReason}` : '') : '',
         meta ? h('div', { class: 'small muted' }, meta) : '',
         c.characters.length ? h('div', { class: 'small muted' }, c.characters.slice(0, 6).join(', ')) : '',
         lib && lib.boxes.length > 1 && c.box ? h('div', { class: 'small box-tag' }, `In ${c.box}`) : '',
@@ -787,7 +776,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
                   role: 'switch',
                   'aria-checked': whole ? 'true' : 'false',
                   onclick: () => {
-                    setWholeRun(s.key, !whole);
+                    setWholeRuns([s.key], !whole);
                     void draw();
                   },
                 },
@@ -1205,6 +1194,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
           },
           thumb(c, 'slot-img'),
           h('span', {}, `#${c.issue || '?'}`),
+          c.isKey ? keySticker() : '',
           h('b', { class: 'tick', 'aria-hidden': 'true' }, on ? '\u2713' : ''),
         ),
         h('div', { class: 'cap' }, cap),
@@ -1216,9 +1206,10 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
       { class: 'cell' },
       h(
         'button',
-        { class: `slot${look ? ' slot--look' : ''}`, type: 'button', 'aria-label': `Open ${comicTitle(c)}${look ? `. ${look}` : ''}`, onclick: () => void showComic(c, ctx) },
+        { class: `slot${look ? ' slot--look' : ''}`, type: 'button', 'aria-label': `Open ${comicTitle(c)}${c.isKey ? `. Key issue${c.keyReason ? `: ${c.keyReason}` : ''}` : ''}${look ? `. ${look}` : ''}`, onclick: () => void showComic(c, ctx) },
         thumb(c, 'slot-img'),
         h('span', {}, `#${c.issue || '?'}`),
+        c.isKey ? keySticker() : '',
       ),
       h('div', { class: 'cap' }, look ? h('b', { class: 'cap-look' }, look) : '', cap),
     );
@@ -1343,6 +1334,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
     if (location.hash === '#/settings') settingsOpenedFrom(lastHash);
     lastHash = location.hash;
     sel = null;
+    stopArranging();
     void draw();
   };
   window.addEventListener('hashchange', onHash);

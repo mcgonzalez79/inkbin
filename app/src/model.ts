@@ -16,6 +16,9 @@ export interface CopyRow {
   estimated_value: number | string | null;
   /** What the owner paid (milestone 10.6). Missing until its migration runs. */
   price_paid?: number | string | null;
+  /** A key issue (milestone 10.8). Null when nobody has said, false when the owner took the mark off. */
+  is_key?: boolean | null;
+  key_reason?: string | null;
   year_source: YearSource;
   year_guess: number | null;
   needs_review: boolean;
@@ -101,6 +104,10 @@ export interface Comic {
   value: number;
   /** What the owner paid, or null when not typed in. */
   paid: number | null;
+  /** Marked as a key issue. */
+  isKey: boolean;
+  /** Why it's a key: "1st appearance of Wolverine". */
+  keyReason: string;
   /** The barcode: the scanned one, else the database's. */
   upc: string;
   notes: string;
@@ -190,6 +197,8 @@ export function toComic(row: CopyRow): Comic {
     condition: str(row.condition),
     value: Number(row.estimated_value) || 0,
     paid: row.price_paid === null || row.price_paid === undefined ? null : Number(row.price_paid),
+    isKey: !!row.is_key,
+    keyReason: row.is_key ? str(row.key_reason) : '',
     upc: str(m.barcode) || str(row.issue?.upc),
     notes: str(row.notes),
     needsReview: row.needs_review,
@@ -522,8 +531,9 @@ export interface Filters {
   box: string;
   review: boolean;
   years: boolean;
+  keys: boolean;
 }
-export const NO_FILTERS: Filters = { genre: '', publisher: '', character: '', condition: '', decade: '', box: '', review: false, years: false };
+export const NO_FILTERS: Filters = { genre: '', publisher: '', character: '', condition: '', decade: '', box: '', review: false, years: false, keys: false };
 export const filtersActive = (f: Filters) => Object.values(f).some(Boolean);
 
 export const FILTER_FIELDS: Array<[keyof Filters & string, string, (c: Comic) => string[]]> = [
@@ -538,7 +548,7 @@ export const FILTER_FIELDS: Array<[keyof Filters & string, string, (c: Comic) =>
 export const searchTokens = (q: string) => q.toLowerCase().replace(/#/g, ' ').split(/\s+/).filter(Boolean);
 
 const haystack = (c: Comic) =>
-  [c.series, c.run, c.issue, c.variant, c.publisher, c.year ?? '', c.genres.join(' '), c.characters.join(' '), c.notes]
+  [c.series, c.run, c.issue, c.variant, c.publisher, c.year ?? '', c.genres.join(' '), c.characters.join(' '), c.notes, c.keyReason]
     .join(' ')
     .toLowerCase();
 
@@ -559,6 +569,7 @@ export function matches(c: Comic, tokens: string[], f: Filters): boolean {
   }
   if (f.review && !c.needsReview) return false;
   if (f.years && yearVerified(c)) return false;
+  if (f.keys && !c.isKey) return false;
   return true;
 }
 
@@ -817,7 +828,17 @@ export interface Box {
   type: BoxType;
   location: string | null;
   sort_order: number;
+  /** Milestone 10.8. Missing until its migration runs, and in collections saved on a phone before it. */
+  notes?: string | null;
+  label_color?: LabelColor | null;
+  /** Shown right under the inbox bin. */
+  pinned?: boolean;
+  /** New scans go here. At most one box; always a pinned one. */
+  is_default?: boolean;
 }
+
+export const LABEL_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'brown', 'black'] as const;
+export type LabelColor = (typeof LABEL_COLORS)[number];
 
 export const BOX_TYPES: Array<[BoxType, string]> = [
   ['long_box', 'Long box'],
@@ -829,10 +850,10 @@ export const boxTypeLabel = (t: BoxType) => BOX_TYPES.find(([k]) => k === t)?.[1
 /** Roughly how many bagged and boarded comics fit. The inbox bin has no limit. */
 export const BOX_HOLDS: Record<BoxType, number> = { long_box: 300, short_box: 150, inbox_bin: 0 };
 
-/** Boxes in the order the owner set, the inbox bin first. */
+/** Boxes in the order the owner set: the inbox bin first, then the pinned ones, then the rest. */
 export const sortBoxes = (boxes: Box[]) =>
   [...boxes].sort(
-    (a, b) => Number(b.type === 'inbox_bin') - Number(a.type === 'inbox_bin') || a.sort_order - b.sort_order || a.id - b.id,
+    (a, b) => Number(b.type === 'inbox_bin') - Number(a.type === 'inbox_bin') || Number(!!b.pinned) - Number(!!a.pinned) || a.sort_order - b.sort_order || a.id - b.id,
   );
 
 /** The box a comic is in. A comic with no box (its box was removed outside the app) counts as in the inbox bin. */
@@ -929,14 +950,30 @@ export function nextBoxName(type: BoxType, boxes: Box[]): string {
   for (let n = 1; ; n++) if (!taken.has(norm(`${base} ${n}`))) return `${base} ${n}`;
 }
 
-/** New sort orders after moving a box up (-1) or down (+1). The inbox bin always stays first. */
-export function moveBox(boxes: Box[], id: number, by: -1 | 1): Array<{ id: number; sort_order: number }> {
+/**
+ * New sort orders after a box is dropped at another place among its neighbours. Pinned boxes
+ * stay together above the others, and the inbox bin always stays first, so a box only moves
+ * within its own group. to is its new place in that group, counted from 0.
+ */
+export function placeBox(boxes: Box[], id: number, to: number): Array<{ id: number; sort_order: number }> {
   const list = sortBoxes(boxes).filter((b) => b.type !== 'inbox_bin');
-  const i = list.findIndex((b) => b.id === id);
-  const j = i + by;
-  if (i < 0 || j < 0 || j >= list.length) return [];
-  [list[i], list[j]] = [list[j], list[i]];
-  return list.map((b, k) => ({ id: b.id, sort_order: k + 1 })).filter((x) => boxes.find((b) => b.id === x.id)!.sort_order !== x.sort_order);
+  const moving = list.find((b) => b.id === id);
+  if (!moving) return [];
+  const group = list.filter((b) => !!b.pinned === !!moving.pinned && b !== moving);
+  group.splice(Math.max(0, Math.min(to, group.length)), 0, moving);
+  const others = list.filter((b) => !!b.pinned !== !!moving.pinned);
+  return (moving.pinned ? [...group, ...others] : [...others, ...group])
+    .map((b, k) => ({ id: b.id, sort_order: k + 1 }))
+    .filter((x) => boxes.find((b) => b.id === x.id)!.sort_order !== x.sort_order);
+}
+
+/** The box new scans go into, when the owner chose one. */
+export const defaultBox = (boxes: Box[]): Box | null => boxes.find((b) => b.is_default && b.type !== 'inbox_bin') ?? null;
+
+/** Whether a box fits what is typed in the Boxes search: its name, kind, location, notes or the series inside. */
+export function boxMatches(s: BoxSummary, tokens: string[]): boolean {
+  const text = [s.box.name, boxTypeLabel(s.box.type), s.box.location, s.box.notes, ...s.lines.map((l) => l.name)].join(' ').toLowerCase();
+  return tokens.every((t) => text.includes(t));
 }
 
 /** Where a series' comics are: [box, how many], in box order. */

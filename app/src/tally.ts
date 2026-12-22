@@ -25,6 +25,8 @@ export interface Totals {
   oldest: Comic | null;
   /** Extra copies: comics you own more than one of, counting the second copy on. */
   duplicates: number;
+  /** Comics marked as key issues. */
+  keys: number;
 }
 
 export function totals(lib: { comics: Comic[]; series: Series[]; wants?: Want[] }, now = Date.now()): Totals {
@@ -47,6 +49,7 @@ export function totals(lib: { comics: Comic[]; series: Series[]; wants?: Want[] 
       null,
     ),
     duplicates: duplicates(lib.series).reduce((s, d) => s + d.comics.length - 1, 0),
+    keys: lib.comics.filter((c) => c.isKey).length,
   };
 }
 

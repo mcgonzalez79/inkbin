@@ -5,7 +5,10 @@ import {
   boxSummaries,
   labelText,
   matches,
-  moveBox,
+  placeBox,
+  boxMatches,
+  defaultBox,
+  sortBoxes,
   nextBoxName,
   NO_FILTERS,
   placeComics,
@@ -107,14 +110,54 @@ test('next box name skips names in use', () => {
   assert.equal(nextBoxName('short_box', []), 'Short box 1');
 });
 
-test('moving a box up or down keeps the inbox bin first', () => {
-  assert.deepEqual(moveBox(boxes, 3, -1), [
+test('placing a box keeps the inbox bin first', () => {
+  assert.deepEqual(placeBox(boxes, 3, 0), [
     { id: 3, sort_order: 1 },
     { id: 2, sort_order: 2 },
   ]);
-  assert.deepEqual(moveBox(boxes, 2, -1), []); // already first after the inbox
-  assert.deepEqual(moveBox(boxes, 4, 1), []); // already last
-  assert.deepEqual(moveBox(boxes, 1, 1), []); // the inbox bin doesn't move
+  assert.deepEqual(placeBox(boxes, 4, 0), [
+    { id: 4, sort_order: 1 },
+    { id: 2, sort_order: 2 },
+    { id: 3, sort_order: 3 },
+  ]);
+  assert.deepEqual(placeBox(boxes, 2, 0), []); // already first after the inbox
+  assert.deepEqual(placeBox(boxes, 4, 9), []); // already last
+  assert.deepEqual(placeBox(boxes, 1, 1), []); // the inbox bin doesn't move
+});
+
+test('pinned boxes come right after the inbox bin, and only move among themselves', () => {
+  const pins = boxes.map((b) => ({ ...b, pinned: b.id === 4 || b.id === 3 }));
+  assert.deepEqual(sortBoxes(pins).map((b) => b.id), [1, 3, 4, 2]);
+  const moved = placeBox(pins, 4, 0);
+  const after = pins.map((b) => ({ ...b, ...moved.find((m) => m.id === b.id) }));
+  assert.deepEqual(sortBoxes(after).map((b) => b.id), [1, 4, 3, 2]);
+  assert.deepEqual(sortBoxes(pins.map((b) => ({ ...b, ...placeBox(pins, 2, 0).find((m) => m.id === b.id) }))).map((b) => b.id), [1, 3, 4, 2]);
+});
+
+test('the box for new scans is never the inbox bin', () => {
+  assert.equal(defaultBox(boxes), null);
+  assert.equal(defaultBox(boxes.map((b) => ({ ...b, is_default: b.id === 2 })))?.id, 2);
+  assert.equal(defaultBox(boxes.map((b) => ({ ...b, is_default: b.id === 1 }))), null);
+});
+
+test('boxes are found by name, place, notes and what is inside', () => {
+  const sums = boxSummaries(boxes.map((b) => (b.id === 3 ? { ...b, notes: 'For sale\nNeeds dividers' } : b)), comics);
+  const find = (...tokens: string[]) => sums.filter((s) => boxMatches(s, tokens)).map((s) => s.box.id);
+  assert.deepEqual(find('closet'), [2]);
+  assert.deepEqual(find('sale'), [3]);
+  assert.deepEqual(find('long', 'dividers'), [3]);
+  assert.deepEqual(find('saga'), [1, 2]);
+  assert.deepEqual(find('nowhere'), []);
+});
+
+test('key issues: filter, search by the reason, and an unmarked one', () => {
+  const key = toComic({ ...copy(2, issue('181')), is_key: true, key_reason: '1st full Wolverine' });
+  const not = toComic({ ...copy(2, issue('182')), is_key: false, key_reason: 'left over' });
+  assert.equal(key.isKey, true);
+  assert.equal(not.isKey, false);
+  assert.equal(not.keyReason, '');
+  assert.deepEqual([key, not, comics[0]].filter((c) => matches(c, [], { ...NO_FILTERS, keys: true })), [key]);
+  assert.ok(matches(key, ['wolverine'], NO_FILTERS));
 });
 
 test('which boxes a series is in', () => {

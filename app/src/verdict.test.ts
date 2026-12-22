@@ -3,7 +3,7 @@ import test from 'node:test';
 import { parseComicBarcode } from './barcode.ts';
 import { groupSeries, toComic, type CopyRow, type Goal, type GoalRow, type IssueRow } from './model.ts';
 import type { Want } from './tally.ts';
-import { filingName, issueRange, issuesInRange, judge, parsePaid, pickList, resolveBarcode, searchSeries, seriesInYears, shoppingList, tripTotals, verdictLines, type Bought, type ShopLib, type Subject } from './verdict.ts';
+import { coverMark, filingName, issueRange, issuesInRange, judge, parsePaid, pickList, resolveBarcode, searchSeries, seriesInYears, shoppingList, titleYear, tripTotals, verdictLines, type Bought, type ShopLib, type Subject } from './verdict.ts';
 
 const axis = { id: 7, title: 'Axis', run: null, publisher: 'Marvel', start_year: 2014, end_year: 2014, total_issues: 9 };
 const saga = { id: 9, title: 'Saga', run: null, publisher: 'Image', start_year: 2012, end_year: null, total_issues: null };
@@ -123,6 +123,14 @@ test('series found by name can be narrowed to the years they came out in', () =>
   assert.deepEqual(seriesInYears(all, '2024', ''), [running]);
 });
 
+test('a year typed after a series name is told apart from the name', () => {
+  assert.deepEqual(titleYear(' incredible  hulk (1974) '), { title: 'incredible hulk', year: '1974', maybe: false });
+  assert.deepEqual(titleYear('Hulk(2008)'), { title: 'Hulk', year: '2008', maybe: false });
+  assert.deepEqual(titleYear('Wonder Woman 1984'), { title: 'Wonder Woman', year: '1984', maybe: true });
+  assert.equal(titleYear('Spider-Man 2099').maybe, true, 'asked for as typed first');
+  for (const q of ['1602', 'Hulk (Vol. 2)', '(1974)']) assert.equal(titleYear(q).title, q);
+});
+
 test('a series\u2019 issues can be narrowed to a range of numbers', () => {
   const list = ['1', '1.1', '9', '10', '20', '20.1', '181A', 'Annual 1'].map((number) => ({ number }));
   const pick = (from: string, to: string) => issuesInRange(list, from, to).map((c) => c.number);
@@ -132,4 +140,19 @@ test('a series\u2019 issues can be narrowed to a range of numbers', () => {
   assert.deepEqual(pick('20', ''), ['20', '20.1', '181A']);
   assert.deepEqual(pick('', '9'), ['1', '1.1', '9']);
   assert.deepEqual(issueRange('100', '1'), { lo: 100, hi: null }, 'the last number is still being typed');
+});
+
+test('stickers: how many you have, wanted ones, and keys', () => {
+  const l = lib(
+    [copy(axis, '1'), copy(axis, '1', { variant: 'Second printing' }), { ...copy(axis, '2'), is_key: true, key_reason: '1st Red Onslaught' }, copy(saga, '3')],
+    [['s:7', 'full_run']],
+    [want(1, 's:9', 'Saga', '2012', '5', 'Gold foil')],
+  );
+  assert.deepEqual(coverMark(inAxis('1'), l), { have: 2, want: false, key: false });
+  assert.deepEqual(coverMark(inAxis('2'), l), { have: 1, want: false, key: true });
+  assert.deepEqual(coverMark(inAxis('3'), l), { have: 0, want: true, key: false });
+  assert.deepEqual(coverMark(subject({ seriesId: 9, title: 'Saga', run: '2012', issue: '5' }), l), { have: 0, want: true, key: false });
+  assert.deepEqual(coverMark(subject({ title: 'Bone', issue: '1' }), l), { have: 0, want: false, key: false });
+  assert.deepEqual(coverMark(inAxis('3'), l, [{ subject: inAxis('3'), copyId: null }]), { have: 1, want: false, key: false });
+  assert.equal(verdictLines(judge(inAxis('2'), l))[0], 'Key issue: 1st Red Onslaught.');
 });

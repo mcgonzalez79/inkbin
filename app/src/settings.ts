@@ -1,13 +1,42 @@
 // Settings: appearance, backup (JSON), spreadsheet export (CSV), restore, and the account.
 
-import { backupFileName, buildBackup, fingerprint, parseBackup, planRestore, shownDetails, toCsv, type Backup, type BackupCopy, type BoxRow, type FullCopyRow, type WantedRow } from './backup';
+import {
+  backupFileName,
+  boxesCsv,
+  boxInsert,
+  buildBackup,
+  fingerprint,
+  parseBackup,
+  parseSettings,
+  photoName,
+  photosToSave,
+  planGoals,
+  planRestore,
+  shownDetails,
+  sortZip,
+  toCsv,
+  ZIP_BACKUP,
+  ZIP_PHOTOS,
+  ZIP_SETTINGS,
+  zipReadme,
+  type Backup,
+  type BackupCopy,
+  type BoxRow,
+  type FullCopyRow,
+  type SettingsBackup,
+  type WantedRow,
+} from './backup';
+import { listBoxes } from './collection';
 import { deleteConfirmed, deleteSummary } from './danger';
 import { loadSamples, removeSamples, sampleRunning, showSampleProgress } from './samples';
 import { h } from './dom';
 import { openSheet } from './comic';
-import type { Library } from './library';
-import { toComic, yearVerified, plural } from './model';
+import { withExtraColumns, type Library } from './library';
+import { boxSummaries, toComic, yearVerified, plural } from './model';
+import { CACHE_SECONDS, photoFiles } from './photo';
+import { setWholeRuns, wholeRuns } from './prefs';
 import { supabase } from './supabase';
+import { isZip, readZip, ZipWriter } from './zip';
 
 export type Theme = 'device' | 'light' | 'dark';
 
@@ -49,39 +78,35 @@ async function loadAll(): Promise<{
 }> {
   const rows: FullCopyRow[] = [];
   for (let from = 0; ; from += 1000) {
-    const page = (columns: string) => supabase!.from('copies').select(columns).order('id').range(from, from + 999);
-    let { data, error } = await page(`price_paid, ${FULL_COLUMNS}`);
-    // Before the price_paid migration runs, back up without it.
-    if (error && /price_paid/.test(error.message)) ({ data, error } = await page(FULL_COLUMNS));
+    const { data, error } = await withExtraColumns((extra) => supabase!.from('copies').select(`${extra}${FULL_COLUMNS}`).order('id').range(from, from + 999));
     if (error) throw new Error(`Could not read your comics: ${error.message}`);
     rows.push(...((data ?? []) as unknown as FullCopyRow[]));
     if (!data || data.length < 1000) break;
   }
   const [boxes, series, manual, wanted] = await Promise.all([
-    supabase!.from('boxes').select('id, name, type, location, sort_order').order('sort_order').order('id'),
-    supabase!.from('user_series').select('series_id, collecting_goal, issue_count_override, notes'),
-    supabase!.from('user_manual_series').select('key, collecting_goal, issue_count_override, notes'),
+    listBoxes(),
+    supabase!.from('user_series').select('series_id, collecting_goal, issue_count_override, notes, featured'),
+    supabase!.from('user_manual_series').select('key, collecting_goal, issue_count_override, notes, featured'),
     // Missing until the wanted_comics migration runs.
     supabase!.from('wanted_comics').select('series_key, series_id, issue_id, title, run, issue, variant, note'),
   ]);
-  if (boxes.error) throw new Error(`Could not read your boxes: ${boxes.error.message}`);
   if (series.error) throw new Error(`Could not read your collecting goals: ${series.error.message}`);
   return {
     rows,
-    boxes: (boxes.data ?? []) as BoxRow[],
+    boxes,
     seriesGoals: (series.data ?? []) as Backup['series_goals'],
     manualGoals: (manual.data ?? []) as Backup['manual_series_goals'],
     wanted: (wanted.data ?? []) as WantedRow[],
   };
 }
 
-function download(name: string, type: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+function download(name: string, type: string, content: string | Blob) {
+  const url = URL.createObjectURL(typeof content === 'string' ? new Blob([content], { type }) : content);
   const a = h('a', { href: url, download: name }) as HTMLAnchorElement;
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 // ---------------------------------------------------------------- restore
@@ -96,9 +121,38 @@ interface RestoreResult {
   added: number;
   skipped: number;
   unlinked: number;
+  /** Photos put back from a complete backup, and ones that couldn't be. */
+  photos: number;
+  photosFailed: number;
 }
 
-async function restore(backup: Backup, userId: string, progress: (text: string) => void): Promise<RestoreResult> {
+type ZipFiles = Map<string, () => Promise<Blob>>;
+
+const PHOTO_TYPES: Record<string, string> = { webp: 'image/webp', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', heic: 'image/heic' };
+
+/** Uploads one photo's files from a complete backup. The small copy has to make it; the large one is a bonus. */
+async function putPhotoBack(photo: { from: string; to: string }, files: ZipFiles): Promise<boolean> {
+  const to = photoFiles(photo.to);
+  for (const [i, from] of photoFiles(photo.from).entries()) {
+    const file = files.get(photoName(from));
+    if (!file) {
+      if (i === 0) return false;
+      continue;
+    }
+    try {
+      const contentType = PHOTO_TYPES[from.slice(from.lastIndexOf('.') + 1).toLowerCase()] ?? 'image/jpeg';
+      const { error } = await supabase!.storage.from('photos').upload(to[i], new Blob([await file()], { type: contentType }), { contentType, cacheControl: CACHE_SECONDS });
+      // Still in storage from before: that's the same picture, since a name never gets another one.
+      if (error && !/already exists|duplicate/i.test(error.message)) throw error;
+    } catch (e) {
+      console.warn('Could not put a photo back', e);
+      if (i === 0) return false;
+    }
+  }
+  return true;
+}
+
+async function restore(backup: Backup, userId: string, progress: (text: string) => void, photoFilesIn: ZipFiles = new Map()): Promise<RestoreResult> {
   progress('Reading your collection\u2026');
   const now = await loadAll();
   const have = new Set(now.rows.map((r) => fingerprint(shownDetails(toComic(r)), r.added_at)));
@@ -142,16 +196,27 @@ async function restore(backup: Backup, userId: string, progress: (text: string) 
   };
 
   const boxNames = new Set(now.boxes.map((b) => b.name.toLowerCase()));
-  const plan = planRestore(backup, have, findIssue, boxNames, userId);
-  if (!plan.inserts.length) return { added: 0, skipped: plan.skipped, unlinked: 0 };
+  // A photo goes back under its own name, or a new one if a comic you have uses that already.
+  const inUse = new Set(now.rows.map((r) => r.photo_path));
+  const again = `r${Date.now().toString(36)}-`;
+  const photoPath = (path: string) => {
+    const name = photoName(path);
+    if (!photoFilesIn.has(name)) return null;
+    return `${userId}/${inUse.has(`${userId}/${name}`) ? again : ''}${name}`;
+  };
+  const plan = planRestore(backup, have, findIssue, boxNames, userId, photoPath);
+  if (!plan.inserts.length) return { added: 0, skipped: plan.skipped, unlinked: 0, photos: 0, photosFailed: 0 };
 
   // Boxes the backup had that this account doesn't.
   const boxId = new Map(now.boxes.map((b) => [b.name.toLowerCase(), b.id]));
   const inbox = now.boxes.find((b) => b.type === 'inbox_bin')?.id ?? null;
+  let hasDefault = now.boxes.some((b) => b.is_default);
   for (const b of plan.newBoxes) {
+    const row = boxInsert(b, hasDefault);
+    hasDefault ||= !!row.is_default;
     const { data, error } = await supabase!
       .from('boxes')
-      .insert({ name: b.name, type: b.type, location: b.location, sort_order: b.sort_order })
+      .insert(row)
       .select('id')
       .single();
     if (error) throw new Error(`Could not make the box \u201c${b.name}\u201d: ${error.message}`);
@@ -159,7 +224,21 @@ async function restore(backup: Backup, userId: string, progress: (text: string) 
   }
 
   let added = 0;
+  let photos = 0;
+  let photosFailed = 0;
+  const photosAll = plan.inserts.filter((p) => p.photo).length;
   for (const part of chunks(plan.inserts, 200)) {
+    // The photos first, so a comic is never saved pointing at a picture that isn't there.
+    for (const few of chunks(part.filter((p) => p.photo), 4)) {
+      progress(`Putting your photos back: ${photos + photosFailed} of ${photosAll}\u2026`);
+      const ok = await Promise.all(few.map((p) => putPhotoBack(p.photo!, photoFilesIn)));
+      few.forEach((p, i) => {
+        if (ok[i]) return void photos++;
+        photosFailed++;
+        p.row.photo_path = null;
+        p.row.photo_source = p.row.issue_id === null ? null : 'stock_cover';
+      });
+    }
     progress(`Adding comics: ${added} of ${plan.inserts.length}\u2026`);
     const rows = part.map((p) => ({ ...p.row, box_id: p.boxName ? boxId.get(p.boxName.toLowerCase()) ?? inbox : inbox }));
     const { error } = await supabase!.from('copies').insert(rows);
@@ -173,19 +252,17 @@ async function restore(backup: Backup, userId: string, progress: (text: string) 
   for (const part of chunks(seriesIds, 200)) {
     await supabase!.from('user_series').upsert(part.map((series_id) => ({ series_id })), { onConflict: 'user_id,series_id', ignoreDuplicates: true });
   }
-  const goalSet = new Set(now.seriesGoals.filter((g) => g.collecting_goal).map((g) => g.series_id));
   const known = new Set<number>();
-  const wanted = backup.series_goals.filter((g) => g.collecting_goal && !goalSet.has(g.series_id));
+  const wanted = planGoals('series_id', backup.series_goals, now.seriesGoals);
   for (const part of chunks(wanted.map((g) => g.series_id), 200)) {
     for (const s of (await supabase!.from('series').select('id').in('id', part)).data ?? []) known.add(s.id as number);
   }
   const goals = wanted.filter((g) => known.has(g.series_id));
   if (goals.length) await supabase!.from('user_series').upsert(goals, { onConflict: 'user_id,series_id' });
-  const manualSet = new Set(now.manualGoals.filter((g) => g.collecting_goal).map((g) => g.key));
-  const manual = backup.manual_series_goals.filter((g) => g.collecting_goal && !manualSet.has(g.key));
+  const manual = planGoals('key', backup.manual_series_goals, now.manualGoals);
   if (manual.length) await supabase!.from('user_manual_series').upsert(manual, { onConflict: 'user_id,key' });
 
-  return { added, skipped: plan.skipped, unlinked: plan.inserts.filter((p) => p.unlinked).length };
+  return { added, skipped: plan.skipped, unlinked: plan.inserts.filter((p) => p.unlinked).length, photos, photosFailed };
 }
 
 // ---------------------------------------------------------------- the screen
@@ -249,6 +326,15 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
     }),
   );
 
+  const zipBtn = h('button', { class: 'btn', type: 'button' }, 'Download everything (ZIP)') as HTMLButtonElement;
+  zipBtn.addEventListener(
+    'click',
+    busy(zipBtn, async () => {
+      const r = await downloadEverything(o, (t) => say(t));
+      say(everythingSaid(r), r.failed > 0);
+    }),
+  );
+
   const csvBtn = h('button', { class: 'btn', type: 'button' }, 'Export a spreadsheet (CSV)') as HTMLButtonElement;
   csvBtn.addEventListener(
     'click',
@@ -264,7 +350,7 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
     }),
   );
 
-  const file = h('input', { type: 'file', accept: 'application/json,.json', hidden: true }) as HTMLInputElement;
+  const file = h('input', { type: 'file', accept: 'application/json,.json,application/zip,application/x-zip-compressed,.zip', hidden: true }) as HTMLInputElement;
   const restoreBtn = h('button', { class: 'btn', type: 'button', onclick: () => file.click() }, 'Restore from a backup') as HTMLButtonElement;
   file.addEventListener('change', async () => {
     const f = file.files?.[0];
@@ -272,16 +358,28 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
     if (!f) return;
     restoreBtn.disabled = true;
     try {
-      const backup = parseBackup(await f.text());
+      say('Reading the file\u2026');
+      const zip = (await isZip(f)) ? sortZip(await readZip(f)) : null;
+      const backup = parseBackup(await (zip ? await zip.backup() : f).text());
+      const settings = zip?.settings ? parseSettings(await (await zip.settings()).text()) : null;
       const when = backup.exported_at ? new Date(backup.exported_at).toLocaleString() : 'an unknown date';
       say(`Restoring the backup from ${when} (${plural(backup.copies.length, 'comic')})\u2026`);
-      const r = await restore(backup, o.userId, (t) => say(t));
-      await o.changed();
+      const r = await restore(backup, o.userId, (t) => say(t), zip?.photos);
+      let theme: Theme | undefined;
+      if (settings) {
+        setWholeRuns(settings.show_full_run, true);
+        // A color chosen here stays; the backup's only fills in when none is.
+        if (o.theme === 'device' && settings.theme !== 'device') {
+          const { error } = await supabase!.from('user_settings').update({ theme: settings.theme }).eq('user_id', o.userId);
+          if (!error) applyTheme((theme = settings.theme));
+        }
+      }
+      await o.changed(theme);
       say(
         r.added
           ? `Restored ${plural(r.added, 'comic')}. ${r.skipped ? `${r.skipped} were already in your collection. ` : ''}${
-              r.unlinked ? `${r.unlinked} weren\u2019t found in the database and were kept as typed.` : ''
-            }`
+              r.unlinked ? r.unlinked === 1 ? '1 wasn\u2019t found in the database and was kept as typed. ' : `${r.unlinked} weren\u2019t found in the database and were kept as typed. ` : ''
+            }${r.photos ? `${plural(r.photos, 'photo')} put back. ` : ''}${r.photosFailed ? `${plural(r.photosFailed, 'photo')} couldn\u2019t be put back.` : ''}`.trim()
           : `Nothing to restore: all ${plural(r.skipped, 'comic')} in that backup are already in your collection.`,
       );
     } catch (e) {
@@ -316,11 +414,11 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
         'Your comics are saved in your Inkbin account, not on this phone. A backup file is a copy you keep yourself, in case something goes wrong. ',
         last,
       ),
-      h('div', { class: 'stack' }, backupBtn, csvBtn, restoreBtn, file),
+      h('div', { class: 'stack' }, zipBtn, backupBtn, csvBtn, restoreBtn, file),
       h(
         'p',
         { class: 'muted small' },
-        'Restoring only adds comics from the backup that aren\u2019t in your collection now. It never changes or deletes the ones you have. Your own cover photos stay in your account and aren\u2019t inside the backup file.',
+        'The ZIP has the JSON backup, the spreadsheet, your boxes, your own cover photos and your settings. Restoring takes the ZIP or the JSON. It only adds comics from the backup that aren\u2019t in your collection now. It never changes or deletes the ones you have. Only the ZIP has your own cover photos.',
       ),
       status,
 
@@ -356,12 +454,70 @@ async function downloadBackup(userId: string): Promise<number> {
   const all = await loadAll();
   const backup = buildBackup(all.rows, all.boxes, all.seriesGoals, all.manualGoals, new Date(), all.wanted);
   download(backupFileName('backup', 'json'), 'application/json', JSON.stringify(backup, null, 1));
+  noteBackup(userId);
+  return all.rows.length;
+}
+
+function noteBackup(userId: string) {
   try {
     localStorage.setItem(`inkbin.lastBackup.${userId}`, new Date().toISOString());
   } catch {
     /* ignore */
   }
-  return all.rows.length;
+}
+
+interface Everything {
+  comics: number;
+  photos: number;
+  /** Photos that couldn't be downloaded, so they aren't in the file. */
+  failed: number;
+}
+
+const everythingSaid = (r: Everything) =>
+  `Complete backup downloaded: ${plural(r.comics, 'comic')} and ${r.photos ? plural(r.photos, 'photo') : 'no photos'} of your own. ${
+    r.failed ? `${plural(r.failed, 'photo')} couldn\u2019t be downloaded and ${r.failed === 1 ? 'isn\u2019t' : 'aren\u2019t'} in it. Try again with a better signal.` : 'Keep it somewhere other than this phone.'
+  }`;
+
+/** One ZIP with everything: the JSON backup, spreadsheets, own cover photos and settings. Made on the phone. */
+async function downloadEverything(o: Pick<SettingsOptions, 'userId' | 'theme'>, progress: (text: string) => void): Promise<Everything> {
+  progress('Reading your collection\u2026');
+  const now = new Date();
+  const all = await loadAll();
+  const zip = new ZipWriter(now);
+  const comics = all.rows.map(toComic);
+  const names = new Map(all.boxes.map((b) => [b.id, b.name]));
+  await zip.add(ZIP_BACKUP, JSON.stringify(buildBackup(all.rows, all.boxes, all.seriesGoals, all.manualGoals, now, all.wanted), null, 1));
+  await zip.add('inkbin-comics.csv', toCsv(comics, (id) => (id === null ? '' : names.get(id) ?? ''), yearVerified));
+  await zip.add('inkbin-boxes.csv', boxesCsv(boxSummaries(all.boxes, comics)));
+  const settings: SettingsBackup = { format: 'inkbin-settings', version: 1, theme: o.theme, show_full_run: [...wholeRuns] };
+  await zip.add(ZIP_SETTINGS, JSON.stringify(settings, null, 1));
+
+  const photos = photosToSave(all.rows);
+  const get = async (path: string) => {
+    const { data, error } = await supabase!.storage.from('photos').download(path);
+    if (error) console.warn('Could not download a photo', path, error);
+    return data;
+  };
+  let failed = 0;
+  let done = 0;
+  for (const few of chunks(photos, 4)) {
+    progress(`Adding your photos: ${done} of ${photos.length}\u2026`);
+    const got = await Promise.all(few.map((files) => Promise.all(files.map(get))));
+    for (const [i, blobs] of got.entries()) {
+      done++;
+      // Without the small copy there is nothing to show; without the large one there still is.
+      if (!blobs[0]) {
+        failed++;
+        continue;
+      }
+      for (const [j, blob] of blobs.entries()) if (blob) await zip.add(ZIP_PHOTOS + photoName(few[i][j]), blob);
+    }
+  }
+  await zip.add('README.txt', zipReadme(now, comics.length, photos.length - failed));
+  progress('Finishing the file\u2026');
+  download(backupFileName('complete-backup', 'zip', now), 'application/zip', zip.finish());
+  if (!failed) noteBackup(o.userId);
+  return { comics: comics.length, photos: photos.length - failed, failed };
 }
 
 // ---------------------------------------------------------------- sample comics
@@ -467,10 +623,14 @@ function deleteSheet(o: SettingsOptions) {
   backup.addEventListener('click', async () => {
     backup.disabled = true;
     try {
-      const n = await downloadBackup(o.userId);
-      backup.textContent = `Backup downloaded (${plural(n, 'comic')})`;
+      // Deleting takes your photos too, so this is the complete one.
+      const r = await downloadEverything(o, (t) => (backup.textContent = t));
+      backup.textContent = `Backup downloaded (${plural(r.comics, 'comic')}${r.photos ? `, ${plural(r.photos, 'photo')}` : ''})`;
+      if (r.failed) error.textContent = `${plural(r.failed, 'photo')} couldn\u2019t be downloaded. Try again before you delete.`;
+      backup.disabled = r.failed === 0;
     } catch (e) {
       error.textContent = e instanceof Error ? e.message : 'The backup failed.';
+      backup.textContent = 'Download a backup first';
       backup.disabled = false;
     }
   });
