@@ -398,12 +398,17 @@ again). It sets what the storage buckets accept: small WebP covers, and photos u
 
 ### Make the pictures you already have small
 
-The **Image upkeep** workflow does this. It uses the settings from section 6
-(`SUPABASE_ACCESS_TOKEN` and `SUPABASE_PROJECT_REF`), so there is nothing to add.
+The **Image upkeep** workflow does this. It needs the project's secret key, because it
+works on every account's pictures.
 
-1. GitHub, **Actions → Image upkeep → Run workflow**. Leave **Make the changes** off: this
+1. Supabase, **Project Settings → API Keys**: copy the **secret** key (starts with
+   `sb_secret_`; on older projects, the `service_role` key). It can read and change
+   everything in the project, so paste it only in the next step.
+2. GitHub, **Settings → Secrets and variables → Actions → New repository secret**: name
+   `SUPABASE_SECRET_KEY`, and the key as its value.
+3. GitHub, **Actions → Image upkeep → Run workflow**. Leave **Make the changes** off: this
    is a dry run. Its summary shows the space used now and what it would be.
-2. Run it again with **Make the changes** on.
+4. Run it again with **Make the changes** on.
 
 Each new picture is uploaded and read back, and the database pointed at it, before the old
 one is removed. One that fails is tried three times, then left as it was and listed. It is
@@ -411,7 +416,7 @@ safe to run again at any time.
 
 ### The weekly clean-up
 
-The same workflow runs every Sunday at 09:00 UTC and removes photos no comic uses (after a
+Once that key is set, the same workflow runs every Sunday at 09:00 UTC and removes photos no comic uses (after a
 day) and stock covers of comics nobody owns or wants (after 30 days). A cover removed this
 way is copied again when someone adds the comic. To stop it, use **Actions → Image upkeep →
 ... → Disable workflow**.
