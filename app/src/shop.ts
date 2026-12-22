@@ -245,10 +245,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const wanted = rows.reduce((n, r) => n + r.wanted, 0);
     const names = rows.slice(0, 3).map((r) => r.name).join(', ');
 
-    const trip = currentTrip();
-    const got = trip.items.filter((i) => i.bought);
-    const looked = trip.items.length - got.length;
-    const { t, facts, total } = tripSummary();
+    const { checked, facts } = tripSummary();
     const unsaved = queueItems().filter((q) => q.session === SHOP_SESSION && isPending(q)).length;
 
     page(
@@ -264,21 +261,27 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       link(
         'trip',
         'This trip',
-        t.count ? total : 'Nothing bought yet',
-        [...facts, looked ? `Looked at ${looked}${t.count ? ' more' : ''}` : '', unsaved ? `Still to save: ${unsaved}` : ''].filter(Boolean).map((x) => `${x}.`).join(' '),
+        checked,
+        [...facts, unsaved ? `Still to save: ${unsaved}` : ''].filter(Boolean).map((x) => `${x}.`).join(' '),
       ),
     );
   }
 
-  /** What was bought, in words, for the start page and the trip page. */
+  /** The trip in words, for the start page and the trip page. Plenty of trips are only for looking, so buying comes up only if there was any. */
   const tripSummary = () => {
-    const t = tripTotals(currentTrip().items.flatMap((i) => (i.bought ? [i.bought] : [])));
-    const facts = [
-      t.gaps ? `Filled ${plural(t.gaps, 'gap')}` : '',
-      t.wants ? `${t.wants} from your wanted list` : '',
-      t.noPrice && t.noPrice < t.count ? `${t.noPrice} without a price` : '',
-    ].filter(Boolean);
-    return { t, facts, total: `${plural(t.count, 'comic')}${t.noPrice < t.count ? `, ${paidPrice(t.paid)}` : ''}` };
+    const items = currentTrip().items;
+    const t = tripTotals(items.flatMap((i) => (i.bought ? [i.bought] : [])));
+    const priced = t.count - t.noPrice;
+    const kinds = items.map((i) => verdictOf(i)?.kind);
+    const n = (kind: Verdict['kind']) => kinds.filter((k) => k === kind).length;
+    const facts = t.count
+      ? [
+          `Bought ${t.count}${priced ? ` for ${paidPrice(t.paid)}` : ''}${priced && t.noPrice ? ` (${t.noPrice} without a price)` : ''}`,
+          t.gaps ? `Filled ${plural(t.gaps, 'gap')}` : '',
+          t.wants ? `${t.wants} from your wanted list` : '',
+        ].filter(Boolean)
+      : [[n('want') ? `${n('want')} you want` : '', n('have') ? `${n('have')} you have` : '', n('new') ? `${n('new')} not in your collection` : ''].filter(Boolean).join(', ')].filter(Boolean);
+    return { facts, checked: items.length ? `${plural(items.length, 'comic')} checked` : 'No comics checked yet' };
   };
 
   /** The camera doesn't read while the card is asking something. */
@@ -1060,7 +1063,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const trip = currentTrip();
     const got = trip.items.filter((i) => i.bought);
     const looked = trip.items.filter((i) => !i.bought);
-    const { facts, total } = tripSummary();
+    const { checked, facts } = tripSummary();
     const waiting = queueItems().filter((q) => q.session === SHOP_SESSION && isPending(q));
     const failed = waiting.filter((q) => q.state === 'failed');
     const saving = waiting.length;
@@ -1089,7 +1092,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     page(
       'This trip',
       trip.startedAt ? h('p', { class: 'muted' }, `Trip started ${new Date(trip.startedAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}`) : '',
-      h('p', { class: 'trip-total' }, got.length ? total : 'Nothing bought yet'),
+      h('p', { class: 'trip-total' }, checked),
       facts.length ? h('p', {}, `${facts.join('. ')}.`) : '',
       saving > failed.length
         ? h('p', { class: 'muted' }, `Still to save: ${saving - failed.length}. ${connected ? 'That finishes in the background.' : 'Safe on this phone until there\u2019s a signal.'}`)
@@ -1102,8 +1105,9 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
             h('button', { class: 'btn btn--small', type: 'button', onclick: () => (retryAll(), draw()) }, 'Retry'),
           )
         : '',
+      got.length ? h('h3', { class: 'shop-publisher' }, 'Bought') : '',
       got.length ? h('ul', { class: 'shop-items' }, ...got.map(row)) : '',
-      looked.length ? h('h3', { class: 'shop-publisher' }, 'Looked at') : '',
+      got.length && looked.length ? h('h3', { class: 'shop-publisher' }, 'Also checked') : '',
       looked.length ? h('ul', { class: 'shop-items' }, ...looked.map(row)) : '',
       trip.items.length
         ? h(
@@ -1121,9 +1125,9 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
               },
               'Finish trip',
             ),
-            h('p', { class: 'muted small' }, `Finishing clears this page. What you bought ${saving ? 'still goes' : 'stays'} in your inbox.`),
+            h('p', { class: 'muted small' }, `Finishing clears this page.${got.length ? ` What you bought ${saving ? 'still goes' : 'stays'} in your inbox.` : ''}`),
           )
-        : h('p', { class: 'muted' }, 'Comics you check and buy are listed here until you finish the trip.'),
+        : h('p', { class: 'muted' }, 'Comics you check are listed here until you finish the trip.'),
     );
   }
 

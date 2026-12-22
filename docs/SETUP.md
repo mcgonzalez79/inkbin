@@ -367,7 +367,7 @@ works, and a price typed there is kept in the comic's notes instead.
 - The answer: green *You want this* (on the wanted list, or a gap in a full run),
   yellow *You already have it* (which box, condition, value) or gray *Not in your collection*.
 - **Shopping list**: everything wanted, by publisher, series and number.
-- **This trip**: what was bought and looked at, until **Finish trip**.
+- **This trip**: the comics checked, and any bought, until **Finish trip**.
 
 **Bought it** puts the comic in the inbox bin, with the price paid if one is typed.
 
