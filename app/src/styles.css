@@ -2578,3 +2578,6 @@ button.slot.gap {
 .shop-item--have {
   border-left-color: var(--have);
 }
+.shop-all {
+  margin-top: 10px;
+}

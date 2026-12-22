@@ -221,6 +221,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   const typeIt = () => {
     typed = blank();
+    allOpen = false;
     open('type');
   };
 
@@ -898,11 +899,14 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     if (!item.issue && !digits && verdictOf(item)?.kind !== 'have') void identify(item);
   };
 
+  /** "All your series" is unfolded. */
+  let allOpen = false;
+
   function drawType() {
     if (typed.series) return drawPad(typed.series);
     const list = pickList(shopLib());
     const typing = !!pane.querySelector('input[type=search]:focus');
-    const input = h('input', { type: 'search', placeholder: 'Find the series', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', 'aria-label': 'Find the series' }) as HTMLInputElement;
+    const input = h('input', { type: 'search', placeholder: 'Type any series', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', 'aria-label': 'Find the series' }) as HTMLInputElement;
     input.value = typed.query;
     const results = h('div', { class: 'shop-series' });
     const choose = (s: PickSeries) => {
@@ -916,10 +920,25 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       typed.query = input.value;
       const hits = searchSeries(list, input.value);
       const q = input.value.trim();
+      const mine = (s: PickSeries) => row(s, [s.publisher, s.owned ? `${s.owned} owned` : '', s.wanted ? `${s.wanted} wanted` : ''].filter(Boolean).join(' \u00b7 '));
+      if (!q) {
+        // Before anything is typed: the featured series, and the rest folded away.
+        const featured = list.filter((s) => s.featured);
+        const all = h(
+          'details',
+          { class: 'more shop-all', open: allOpen, ontoggle: (e: Event) => (allOpen = (e.currentTarget as HTMLDetailsElement).open) },
+          h('summary', {}, `All your series (${list.length})`),
+          h('div', { class: 'shop-series' }, ...list.map(mine)),
+        );
+        results.replaceChildren(
+          ...(featured.length ? [h('h3', { class: 'shop-publisher' }, 'Featured series'), ...featured.map(mine)] : []),
+          list.length ? all : '',
+        );
+        return;
+      }
       results.replaceChildren(
-        ...hits.slice(0, 80).map((s) => row(s, [s.publisher, s.owned ? `${s.owned} owned` : '', s.wanted ? `${s.wanted} wanted` : ''].filter(Boolean).join(' \u00b7 '))),
-        q ? row({ key: '', name: `Another series: \u201c${q}\u201d`, title: q, run: '', publisher: '', seriesId: null, owned: 0, wanted: 0 }, 'Not one of yours. Needs a signal to look up.') : '',
-        !hits.length && !q ? h('p', { class: 'muted' }, 'Type a series name.') : '',
+        ...hits.slice(0, 80).map(mine),
+        row({ key: '', name: `Another series: \u201c${q}\u201d`, title: q, run: '', publisher: '', seriesId: null, owned: 0, wanted: 0 }, 'Not one of yours. Needs a signal to look up.'),
       );
     };
     input.addEventListener('input', fill);
@@ -930,7 +949,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         { class: 'shop-page' },
         typed.digits
           ? h('p', {}, 'Pick the series this barcode belongs to.')
-          : h('p', { class: 'muted' }, 'Type any series, or tap one of yours. Then type the number.'),
+          : h('p', { class: 'muted' }, 'Find the series, then type the number.'),
         input,
         results,
       ),

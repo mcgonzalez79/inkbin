@@ -188,6 +188,8 @@ export interface PickSeries {
   owned: number;
   /** How many you're after. */
   wanted: number;
+  /** Featured on home. */
+  featured?: boolean;
 }
 
 /** "The Amazing Spider-Man" is filed under A. */
@@ -199,7 +201,7 @@ export function pickList(lib: ShopLib): PickSeries[] {
   const counts = new Map(wanted(lib.series, lib.wants).map((w) => [w.key, w]));
   const out: PickSeries[] = lib.series
     .filter((s) => s.key !== 'm:|')
-    .map((s) => ({ key: s.key, name: s.name, title: s.title, run: s.run, publisher: s.publisher, seriesId: s.seriesId, owned: s.comics.length, wanted: counts.get(s.key)?.count ?? 0 }));
+    .map((s) => ({ key: s.key, name: s.name, title: s.title, run: s.run, publisher: s.publisher, seriesId: s.seriesId, owned: s.comics.length, wanted: counts.get(s.key)?.count ?? 0, featured: s.featured }));
   for (const w of counts.values()) {
     if (w.series || !w.picks.length) continue;
     const p = w.picks[0];
