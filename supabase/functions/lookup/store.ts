@@ -174,9 +174,11 @@ export async function saveIssue(db: SupabaseClient, d: IssueDetail): Promise<Sav
   let { data: saved, error } = await read();
   if (error) throw new Error(`Reading the saved issue failed: ${error.message}`);
   const issue = saved as unknown as SavedIssue;
-  if (issue.cover_image_url) {
+  // A cover is copied once someone owns or wants the comic (copyCovers), not when it is only
+  // looked up. One already copied is copied again here if the database now has another picture.
+  if (issue.cover_image_url && issue.cover_path) {
     const prefix = await coverPrefix(id, issue.cover_image_url);
-    if (!issue.cover_path?.startsWith(prefix) && (await copyCover(db, prefix, issue.cover_image_url, id))) {
+    if (!issue.cover_path.startsWith(prefix) && (await copyCover(db, prefix, issue.cover_image_url, id, { oldPath: issue.cover_path }))) {
       ({ data: saved, error } = await read());
       if (!error) return saved as unknown as SavedIssue;
     }
@@ -191,39 +193,82 @@ export async function coverPrefix(issueId: number, url: string): Promise<string>
   return `issues/${issueId}-${hex}`;
 }
 
-const IMAGE_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-const MAX_COVER_BYTES = 5 * 1024 * 1024;
+/** Copied covers end in this. Older ones, copied before milestone 10.7, are the full-size originals. */
+export const COVER_SUFFIX = '-400.webp';
+/** A path never gets a different picture, so phones may keep it for a year. */
+const CACHE_SECONDS = '31536000';
+/** Largest original worth reading. */
+const MAX_ORIGINAL_BYTES = 10 * 1024 * 1024;
+
+export interface CopyOptions {
+  fetchImpl?: typeof fetch;
+  /** Makes the small picture. Loaded when first needed, because the image codecs are big. */
+  shrink?: (bytes: Uint8Array) => Promise<{ bytes: Uint8Array }>;
+  /** The copy this one replaces, removed once the issue points at the new one. */
+  oldPath?: string | null;
+}
+
+const shrinkCover = async (bytes: Uint8Array) => (await import('./cover.ts')).shrinkCover(bytes);
 
 /**
- * Copies the database's cover image into the covers bucket, so it keeps working if the
- * site changes or goes down. Best effort: a failure leaves the issue with its image URL only.
+ * Copies the database's cover image into the covers bucket, made small (cover.ts), so it loads
+ * fast and keeps working if the site changes or goes down. Best effort: a failure leaves the
+ * issue with its image URL only.
  */
-export async function copyCover(
-  db: SupabaseClient,
-  prefix: string,
-  url: string,
-  issueId: number,
-  fetchImpl: typeof fetch = fetch,
-): Promise<boolean> {
+export async function copyCover(db: SupabaseClient, prefix: string, url: string, issueId: number, options: CopyOptions = {}): Promise<boolean> {
+  const { fetchImpl = fetch, shrink = shrinkCover, oldPath } = options;
   try {
     const res = await fetchImpl(url, { headers: { 'User-Agent': 'Inkbin/0.1' }, signal: AbortSignal.timeout(8000) });
     const type = (res.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
-    const ext = IMAGE_TYPES[type];
-    if (!res.ok || !ext) {
-      console.warn(`cover copy skipped for issue ${issueId}: HTTP ${res.status}, ${type || 'no type'}`);
+    const tooBig = Number(res.headers.get('Content-Length')) > MAX_ORIGINAL_BYTES;
+    if (!res.ok || !type.startsWith('image/') || tooBig) {
+      console.warn(`cover copy skipped for issue ${issueId}: HTTP ${res.status}, ${type || 'no type'}${tooBig ? ', too big' : ''}`);
       await res.body?.cancel();
       return false;
     }
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.byteLength > MAX_COVER_BYTES) return false;
-    const path = `${prefix}.${ext}`;
-    const { error: upload } = await db.storage.from('covers').upload(path, bytes, { contentType: type, upsert: true });
+    const original = new Uint8Array(await res.arrayBuffer());
+    if (original.byteLength > MAX_ORIGINAL_BYTES) return false;
+    const { bytes } = await shrink(original);
+    const path = `${prefix}${COVER_SUFFIX}`;
+    const { error: upload } = await db.storage
+      .from('covers')
+      .upload(path, bytes, { contentType: 'image/webp', upsert: true, cacheControl: CACHE_SECONDS });
     if (upload) throw upload;
     const { error } = await db.from('issues').update({ cover_path: path }).eq('id', issueId);
     if (error) throw error;
+    if (oldPath && oldPath !== path) await db.storage.from('covers').remove([oldPath]);
     return true;
   } catch (e) {
     console.warn(`cover copy failed for issue ${issueId}`, e);
     return false;
   }
+}
+
+/** Most covers one request copies. Shrinking takes processor time, which each function start has little of. */
+const COVERS_PER_CALL = 2;
+
+/**
+ * Copies the covers of comics the caller owns or wants and that have no copy yet. The app asks
+ * for a few at a time after comics are saved. Answers the ones now copied.
+ */
+export async function copyCovers(db: SupabaseClient, userId: string, asked: unknown[], options: CopyOptions = {}): Promise<number[]> {
+  const ids = [...new Set(asked.map(Number))].filter((n) => Number.isSafeInteger(n) && n > 0).slice(0, COVERS_PER_CALL);
+  if (!ids.length) return [];
+  const [owned, wanted] = await Promise.all(
+    ['copies', 'wanted_comics'].map((table) => db.from(table).select('issue_id').eq('user_id', userId).in('issue_id', ids)),
+  );
+  const mine = new Set([...(owned.data ?? []), ...(wanted.data ?? [])].map((r) => Number(r.issue_id)));
+  const { data, error } = await db
+    .from('issues')
+    .select('id, cover_path, cover_image_url')
+    .in('id', ids.filter((id) => mine.has(id)));
+  if (error) throw new Error(`Reading the covers to copy failed: ${error.message}`);
+  const done: number[] = [];
+  for (const issue of data ?? []) {
+    if (issue.cover_path) done.push(issue.id);
+    else if (issue.cover_image_url && (await copyCover(db, await coverPrefix(issue.id, issue.cover_image_url), issue.cover_image_url, issue.id, options))) {
+      done.push(issue.id);
+    }
+  }
+  return done;
 }

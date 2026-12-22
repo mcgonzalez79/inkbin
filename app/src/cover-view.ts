@@ -7,8 +7,14 @@ const MAX = 5;
 const DOUBLE = 2.5;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
-/** Makes a cover open full size when tapped. onToggle hears when that opens and closes. */
-export function zoomable(img: HTMLElement, title: string, onToggle?: (open: boolean) => void): HTMLElement {
+/** The large picture's address, or how to get it. Asked for only when the view opens. */
+export type FullPicture = string | null | (() => Promise<string | null>);
+
+/**
+ * Makes a cover open full size when tapped. The small picture shows at once and the large one
+ * takes its place when it has loaded. onToggle hears when the view opens and closes.
+ */
+export function zoomable(img: HTMLElement, title: string, full: FullPicture, onToggle?: (open: boolean) => void): HTMLElement {
   if (!(img instanceof HTMLImageElement)) return img;
   img.classList.add('cover--zoom');
   img.tabIndex = 0;
@@ -16,7 +22,7 @@ export function zoomable(img: HTMLElement, title: string, onToggle?: (open: bool
   img.setAttribute('aria-label', `See the cover of ${title} full size`);
   const open = () => {
     onToggle?.(true);
-    openCover(img.currentSrc || img.src, title, () => onToggle?.(false));
+    openCover(img.currentSrc || img.src, full, title, () => onToggle?.(false));
   };
   img.addEventListener('click', open);
   img.addEventListener('keydown', (e) => {
@@ -27,8 +33,8 @@ export function zoomable(img: HTMLElement, title: string, onToggle?: (open: bool
   return img;
 }
 
-function openCover(src: string, title: string, closed: () => void) {
-  const img = h('img', { src, alt: `Cover of ${title}`, draggable: 'false', referrerpolicy: 'no-referrer' }) as HTMLImageElement;
+function openCover(src: string, full: FullPicture, title: string, closed: () => void) {
+  let img = h('img', { src, alt: `Cover of ${title}`, draggable: 'false', referrerpolicy: 'no-referrer' }) as HTMLImageElement;
   const stage = h('div', { class: 'cover-stage' }, img);
   const dialog = h('dialog', { class: 'cover-view', 'aria-label': `Cover of ${title}` }) as HTMLDialogElement;
   let closing = 0;
@@ -40,7 +46,15 @@ function openCover(src: string, title: string, closed: () => void) {
     closed();
   });
   window.addEventListener('hashchange', close);
-  img.addEventListener('error', () => stage.replaceChildren(h('p', {}, 'The cover can\u2019t be loaded right now.')));
+  /** Neither picture has loaded: the small one failed, and the large one failed or is still coming. */
+  let [smallFailed, fullDone] = [false, false];
+  const noCover = () => {
+    if (smallFailed && fullDone) stage.replaceChildren(h('p', {}, 'The cover can\u2019t be loaded right now.'));
+  };
+  img.addEventListener('error', () => {
+    smallFailed = true;
+    noCover();
+  });
 
   let [scale, x, y] = [1, 0, 0];
   const draw = () => {
@@ -139,4 +153,24 @@ function openCover(src: string, title: string, closed: () => void) {
   dialog.append(stage, h('button', { class: 'cover-x', type: 'button', 'aria-label': 'Close', onclick: close }, '\u2715'));
   document.body.append(dialog);
   dialog.showModal();
+
+  void (async () => {
+    const url = typeof full === 'function' ? await full().catch(() => null) : full;
+    if (url && url !== src) {
+      const large = h('img', { src: url, alt: img.alt, draggable: 'false', referrerpolicy: 'no-referrer' }) as HTMLImageElement;
+      const loaded = await large.decode().then(
+        () => true,
+        () => false,
+      );
+      if (loaded) {
+        img.replaceWith(large);
+        img = large;
+        draw();
+        return;
+      }
+    }
+    // Without it the small picture stays.
+    fullDone = true;
+    noCover();
+  })();
 }

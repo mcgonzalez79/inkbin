@@ -8,7 +8,7 @@
 import { zoomable } from './cover-view';
 import { editComic, openSheet, thumb, type ComicContext, type ReviewOutcome } from './comic';
 import { h } from './dom';
-import { setGoal, setGoals, signComics } from './library';
+import { fullUrl, setGoal, setGoals, signComics } from './library';
 import { changeRun } from './runs';
 import {
   missingFor,
@@ -224,7 +224,7 @@ export async function goalSheet({ series, changed, intro, latest }: GoalSheetOpt
       h(
         'div',
         { class: 'card-top goal-top' },
-        zoomable(thumb(s.cover, 'cover'), s.name),
+        zoomable(thumb(s.cover, 'cover'), s.name, s.cover && (() => fullUrl(s.cover!))),
         h(
           'div',
           {},

@@ -174,7 +174,7 @@ function matchCard(r: Extract<LookupResponse, { status: 'match' }>) {
   return h(
     'article',
     { class: 'card match' },
-    zoomable(cover(issue.cover_image_url, `Cover of ${title}`), title),
+    zoomable(cover(issue.cover_image_url, `Cover of ${title}`), title, issue.cover_image_url),
     h(
       'div',
       {},

@@ -4,7 +4,7 @@
 import { zoomable } from './cover-view';
 import { comicTitle, openSheet, thumb } from './comic';
 import { h } from './dom';
-import { addWants, removeWant, signComics, updateCopies, type Library } from './library';
+import { addWants, fullUrl, removeWant, signComics, updateCopies, type Library } from './library';
 import { money, plural, type Comic, type Series } from './model';
 import {
   byDecade,
@@ -357,7 +357,7 @@ export async function duplicatesPage(lib: Library, hooks: StatsHooks): Promise<A
         return h(
           'div',
           { class: 'item dupe' },
-          zoomable(thumb(d.comics[0]), comicTitle(d.comics[0])),
+          zoomable(thumb(d.comics[0]), comicTitle(d.comics[0]), () => fullUrl(d.comics[0])),
           h(
             'div',
             {},
@@ -426,7 +426,7 @@ export async function enterValues({ series, all = false, changed }: ValueSheetOp
       return h(
         'div',
         { class: 'year-row value-row' },
-        zoomable(thumb(c), comicTitle(c)),
+        zoomable(thumb(c), comicTitle(c), () => fullUrl(c)),
         h('div', {}, h('strong', {}, `#${c.issue || '?'}`), meta ? h('div', { class: 'small muted' }, meta) : ''),
         input,
       );

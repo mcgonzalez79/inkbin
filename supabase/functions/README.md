@@ -27,11 +27,17 @@ Supabase provides `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE
 - `{ "upc": "75960608954700111" }`: barcode digits (Metron only)
 - `{ "pick": { "source": "metron", "id": 1234, "upc": "..." } }`: a choice from an earlier answer
 
+- `{ "covers": [12, 34] }`: not a lookup. Copies the covers of these issues (two per call), if
+  the caller owns or wants them, and answers `{ "status": "covers", "done": [12, 34] }`
+
 Answers `{ "status": "match", "issue": ... }` (saved to `issues`), `"choices"` (covers to tap),
 `"none"`, `"rate_limited"` (with `retryAfter` seconds), `"demo_limit"` or `"error"`.
 
 Order: cache, then Metron, then Comic Vine. Every outside request first takes a slot from
 `take_api_call` (18 a minute and 4,800 a day for Metron; 180 an hour per resource for
 Comic Vine), and a 429 from either service blocks that key until its `Retry-After`.
+
+Covers are copied as small WebP files (`cover.ts`: at most 400 x 600 and 75 KB). The codecs
+are in `codecs.ts`, made by `npm run codecs`.
 
 Tests: `cd supabase/functions && deno test lookup/`

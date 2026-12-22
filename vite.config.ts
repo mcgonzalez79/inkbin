@@ -19,6 +19,29 @@ function commit(): string {
 // The deploy workflow sets BASE_PATH from GitHub's Pages settings.
 const base = process.env.BASE_PATH ?? '/';
 
+/**
+ * Keeps pictures from Supabase storage on the phone after the first time. Their links change
+ * (a new token each time), but a path always has the same picture, so they are kept by path.
+ * Signing out deletes both (forgetPictures in library.ts).
+ */
+const keepPictures = (bucket: 'covers' | 'photos', maxEntries: number) => ({
+  // Workbox copies these functions into the service worker as text: nothing from outside them works there.
+  urlPattern: new RegExp(`^https?://[^/]+/storage/v1/object/sign/${bucket}/`),
+  handler: 'CacheFirst' as const,
+  options: {
+    cacheName: `inkbin-${bucket}`,
+    cacheableResponse: { statuses: [200] },
+    expiration: { maxEntries, maxAgeSeconds: 365 * 86_400, purgeOnQuotaError: true },
+    plugins: [
+      {
+        cacheKeyWillBeUsed: async ({ request }: { request: Request }) => request.url.split('?')[0],
+        // <img> asks in a way that hides the answer's status and size from the service worker; ask openly instead.
+        requestWillFetch: async ({ request }: { request: Request }) => new Request(request.url, { mode: 'cors', credentials: 'omit' }),
+      },
+    ],
+  },
+});
+
 export default defineConfig({
   root: 'app',
   base,
@@ -32,7 +55,11 @@ export default defineConfig({
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm}'] },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm}'],
+        // At 20 to 40 KB each, 3,000 covers take about 100 MB at most.
+        runtimeCaching: [keepPictures('covers', 3000), keepPictures('photos', 500)],
+      },
       includeAssets: ['brand/*.svg', 'brand/*.png'],
       manifest: {
         name: 'Inkbin',

@@ -377,3 +377,41 @@ The phone keeps a copy of the collection and wanted list, refreshed every time t
 Signing out removes it. With no signal, comics you own or want are answered from that copy;
 a barcode is recognized when you own an issue of the same series that was matched by barcode.
 Purchases and new wants wait on the phone and are sent once there is a signal.
+
+## 13. Pictures (image optimization)
+
+Covers and photos are kept small, so they load fast and use little storage and data:
+
+- **Stock covers** are copied when you add or want a comic, not when you only look one up.
+  The lookup function makes them fit 400 x 600, as WebP, usually 20 to 40 KB.
+- **Your own photos** are made small on the phone before they are uploaded: one copy like
+  the stock covers and one of up to 1200 px for the full-size view. The original stays on
+  your phone. iPhones save JPEG, because Safari can't write WebP.
+- **Full-size view** loads the large picture when you open it: from Metron or Comic Vine
+  for a stock cover, or the larger copy of your own photo.
+- Each picture is downloaded once and then kept on the phone until you sign out.
+
+### Run the image limits migration
+
+In **SQL Editor**, run `supabase/migrations/20261226000000_image_limits.sql` (safe to run
+again). It sets what the storage buckets accept: small WebP covers, and photos up to 1 MB.
+
+### Make the pictures you already have small
+
+The **Image upkeep** workflow does this. It uses the settings from section 6
+(`SUPABASE_ACCESS_TOKEN` and `SUPABASE_PROJECT_REF`), so there is nothing to add.
+
+1. GitHub, **Actions → Image upkeep → Run workflow**. Leave **Make the changes** off: this
+   is a dry run. Its summary shows the space used now and what it would be.
+2. Run it again with **Make the changes** on.
+
+Each new picture is uploaded and read back, and the database pointed at it, before the old
+one is removed. One that fails is tried three times, then left as it was and listed. It is
+safe to run again at any time.
+
+### The weekly clean-up
+
+The same workflow runs every Sunday at 09:00 UTC and removes photos no comic uses (after a
+day) and stock covers of comics nobody owns or wants (after 30 days). A cover removed this
+way is copied again when someone adds the comic. To stop it, use **Actions → Image upkeep →
+... → Disable workflow**.

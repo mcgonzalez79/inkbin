@@ -4,7 +4,7 @@
 // - comics put on the Wanted list with no signal, sent once there is one
 // Purchases go through the barcode queue (queue.ts), which already waits for a connection.
 
-import { addWants, type Library } from './library';
+import { addWants, forgetPictures, type Library } from './library';
 import type { Candidate, Credit, SavedIssue } from './lookup';
 import { groupSeries, type Box, type Comic, type GoalRow } from './model';
 import { onQueueChange, queueItems, type QueueItem } from './queue';
@@ -145,6 +145,7 @@ export function stopTrip() {
   owner = '';
   trip = { startedAt: 0, items: [] };
   void forgetCollection();
+  void forgetPictures();
 }
 
 // ---------------------------------------------------------------- wants waiting for a signal
