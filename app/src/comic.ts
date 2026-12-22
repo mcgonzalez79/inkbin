@@ -232,7 +232,13 @@ export async function showComic(c: Comic, ctx: ComicContext) {
       : '';
 
   const del = h('button', { class: 'btn btn--small btn--danger', type: 'button' }, 'Delete') as HTMLButtonElement;
+  let armed = false;
   del.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      del.textContent = 'Tap again to delete';
+      return;
+    }
     del.disabled = true;
     try {
       close();

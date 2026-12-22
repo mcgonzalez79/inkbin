@@ -977,6 +977,7 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
   /** Delete series, folded away at the end of the page. */
   function deleteSeriesFold(s: Series): Node | string {
     if (sel || !s.comics.length) return '';
+    let armed = false;
     const goes = [plural(s.comics.length, 'comic')];
     if (s.goal || s.featured) goes.push('its collecting goal');
     if (seriesWants(s).length) goes.push('its comics on your wanted list');
@@ -992,7 +993,13 @@ export function collectionScreen(root: HTMLElement, hooks: HomeHooks) {
           class: 'btn btn--danger',
           type: 'button',
           onclick: async (e: Event) => {
-            (e.currentTarget as HTMLButtonElement).disabled = true;
+            const btn = e.currentTarget as HTMLButtonElement;
+            if (!armed) {
+              armed = true;
+              btn.textContent = `Tap again to delete ${plural(s.comics.length, 'comic')}`;
+              return;
+            }
+            btn.disabled = true;
             location.hash = '#/';
             try {
               await deleteAndOffer(s.comics, ctx, s.name, s);
