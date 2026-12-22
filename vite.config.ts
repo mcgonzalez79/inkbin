@@ -71,7 +71,7 @@ export default defineConfig({
         background_color: '#EFE6D2',
         theme_color: '#EFE6D2',
         // Long-press the app's icon (Android) to go straight to Shop mode.
-        shortcuts: [{ name: 'Check comics', short_name: 'Check', url: `${base}#/shop`, icons: [{ src: 'brand/inkbin-icon-192.png', sizes: '192x192', type: 'image/png' }] }],
+        shortcuts: [{ name: 'Check comics', short_name: 'Check', url: `${base}#/check`, icons: [{ src: 'brand/inkbin-icon-192.png', sizes: '192x192', type: 'image/png' }] }],
         icons: [
           { src: 'brand/inkbin-icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'brand/inkbin-icon-512.png', sizes: '512x512', type: 'image/png' },
