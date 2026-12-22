@@ -1003,7 +1003,8 @@ a {
 .item strong {
   display: block;
 }
-.item .val {
+.item .val,
+.box-side .val {
   font: 800 italic 1.25rem var(--font-display);
 }
 .thumb {
@@ -1533,12 +1534,30 @@ a.btn {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The value, then the arrows, down the right edge. A tap on the value opens the box too. */
+.box-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 10px 10px 0;
+}
+.box-card:has(.box-side) {
+  position: relative;
+}
+.box-card:has(.box-side) .box-card-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
 .box-order {
+  position: relative;
+  z-index: 1;
+  flex: 1;
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 6px;
-  padding: 8px 8px 8px 0;
 }
 .box-full {
   margin: 4px 0 2px;

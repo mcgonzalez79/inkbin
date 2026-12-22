@@ -112,13 +112,13 @@ export function boxesPage(lib: Library, hooks: BoxHooks): Array<Node | string> {
         { class: 'box-card-main', href: boxHref(s.box) },
         h('strong', {}, s.box.name),
         h('span', { class: 'small muted' }, sub(s.box)),
-        h('span', { class: 'small' }, `${plural(s.comics.length, 'comic')}, ${s.value ? `about ${money(s.value)}` : 'no values yet'}`),
+        h('span', { class: 'small' }, `${plural(s.comics.length, 'comic')}${s.value ? '' : ', no values yet'}`),
         s.lines.length
           ? h('span', { class: 'small muted box-peek' }, s.lines.slice(0, 3).map((l) => l.name).join(', ') + (s.lines.length > 3 ? `, and ${s.lines.length - 3} more` : ''))
           : '',
         fullness(s),
       ),
-      arrows,
+      h('div', { class: 'box-side' }, s.value ? h('div', { class: 'val' }, money(s.value)) : '', arrows),
     );
   };
 
