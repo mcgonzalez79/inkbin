@@ -584,6 +584,13 @@ export async function savedIssue(seriesId: number, issue: string): Promise<Saved
   return rows.find((r) => !r.variant) ?? rows[0];
 }
 
+/** Which series this is in Metron, or else in Comic Vine. */
+export async function databaseSeries(seriesId: number): Promise<{ source: 'metron' | 'comicvine'; id: number } | null> {
+  const { data } = await supabase!.from('series').select('metron_id, comicvine_id').eq('id', seriesId).maybeSingle();
+  if (data?.metron_id) return { source: 'metron', id: data.metron_id as number };
+  return data?.comicvine_id ? { source: 'comicvine', id: data.comicvine_id as number } : null;
+}
+
 /** A cover to show for a saved issue: Inkbin's stored copy (signed), else the database's link. */
 export async function issueCover(i: Pick<SavedIssue, 'cover_path' | 'cover_image_url'>): Promise<string | null> {
   if (i.cover_path) {

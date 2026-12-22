@@ -11,7 +11,7 @@ import { choiceButton, nameList, openSheet, sheetHead } from './comic';
 import { warmUpDecoder } from './decoder';
 import { zoomable } from './cover-view';
 import { h } from './dom';
-import { issueCover, loadLibrary, removeWantRow, savedIssue, signComics, thumbUrl, type Library } from './library';
+import { databaseSeries, issueCover, loadLibrary, removeWantRow, savedIssue, signComics, thumbUrl, type Library } from './library';
 import { runLookup, runSeriesLookup, type Candidate, type Credit, type FoundSeries, type LookupRequest, type LookupResponse, type SavedIssue, type SeriesRequest, type SeriesResponse } from './lookup';
 import { creatorLines, sameRun } from './missinginfo';
 import { boxIdOf, norm, plural, type Comic } from './model';
@@ -1135,7 +1135,9 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   }
   /** The issues of the series picked from it. */
   interface Issues {
-    of: FoundSeries;
+    /** Where the database has it; one of your own series is looked for first. */
+    of: Pick<FoundSeries, 'source' | 'id'> | null;
+    series: PickSeries;
     busy: boolean;
     message: string;
     list: Candidate[];
@@ -1188,6 +1190,19 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     return issuesInRange(i.list, i.from, i.to).length < i.shown;
   };
 
+  const startIssues = (series: PickSeries, of: Issues['of'] = null): Issues => ({ of, series, busy: true, message: '', list: [], total: 0, next: null, credit: null, shown: COVERS, from: '', to: '' });
+
+  /** Finds one of your series in the database: by its saved id, else by name and start year. */
+  async function placeSeries(s: PickSeries): Promise<Issues['of'] | string> {
+    const saved = s.seriesId ? await databaseSeries(s.seriesId).catch(() => null) : null;
+    if (saved) return saved;
+    const r = await lookUpSeries({ find: s.title });
+    if (r.status !== 'series') return r.status === 'none' ? 'The database doesn\u2019t list this series.' : problem(r);
+    const same = r.series.filter((x) => filingName(x.series) === filingName(s.title));
+    const pick = s.run ? same.find((x) => String(x.startYear) === s.run.slice(0, 4)) : same.length === 1 ? same[0] : undefined;
+    return pick ?? 'The database doesn\u2019t list this series.';
+  }
+
   async function loadIssues(i: Issues) {
     const redraw = () => {
       if (!i.redraw?.()) fillTyped?.();
@@ -1195,7 +1210,17 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     i.busy = true;
     i.message = '';
     redraw();
-    const r = await lookUpSeries({ browse: { source: i.of.source, id: i.of.id, page: i.next ?? 1 } });
+    if (!i.of) {
+      const place = await placeSeries(i.series);
+      if (issues !== i || closed) return;
+      if (typeof place === 'string') {
+        i.busy = false;
+        i.message = `${place} You can still type the issue number.`;
+        return redraw();
+      }
+      i.of = place;
+    }
+    const r = await lookUpSeries({ browse: { source: i.of!.source, id: i.of!.id, page: i.next ?? 1 } });
     i.busy = false;
     if (r.status === 'issues') {
       i.list.push(...r.issues);
@@ -1262,9 +1287,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       number.blur();
       number.focus();
     });
-    const missing = h('p', { class: 'error', role: 'alert', hidden: '' }, 'Type the issue number too.');
-    const optional = h('small', {}, 'optional');
-    /** Checks the comic, or asks for the number first. */
+    /** Checks the comic; without a number, shows the series' covers to pick from. */
     const check = (s: PickSeries) => {
       const issue = typed.number.trim().replace(/^#\s*/, '');
       // Already among the covers below: that one, without another search.
@@ -1275,18 +1298,21 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         return drawType();
       }
       if (issue) return checkTyped(s);
-      missing.hidden = false;
-      number.focus();
+      if (issues) return;
+      input.blur();
+      number.blur();
+      issues = startIssues(s);
+      void loadIssues(issues);
     };
     input.value = typed.series ? typed.series.name : typed.query;
     const results = h('div', { class: 'shop-series' });
     const choose = (s: PickSeries) => {
       typed.series = s;
+      issues = null;
       input.value = s.name;
       fill();
       pane.scrollTop = 0;
-      if (typed.number.trim()) check(s);
-      else number.focus();
+      check(s);
     };
     const row = (s: PickSeries, sub: string) =>
       h('button', { class: 'sheet-option', type: 'button', onclick: () => choose(s) }, h('strong', {}, s.name), h('span', { class: 'muted' }, sub));
@@ -1312,7 +1338,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         const mine = list.find((m) => filingName(m.title) === filingName(s.series) && run && m.run.startsWith(run));
         typed.series = mine ?? { ...other(s.series), name: `${s.series}${run ? ` (${run})` : ''}`, run, publisher: s.publisher ?? '' };
         input.value = typed.series.name;
-        issues = { of: s, busy: true, message: '', list: [], total: 0, next: null, credit: null, shown: COVERS, from: '', to: '' };
+        issues = startIssues(typed.series, s);
         pane.scrollTop = 0;
         void loadIssues(issues);
       };
@@ -1376,6 +1402,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
     /** The covers of the series picked there. */
     const issueList = (s: PickSeries, i: Issues): Array<Node | string> => {
+      const have = s.key ? (shopLib().series.find((x) => x.key === s.key)?.comics ?? []) : [];
+      const owned = (c: Candidate) => have.some((x) => sameIssue(x.issue, c.number));
       const under = h('div', {});
       const fillList = () => {
         const kept = issuesInRange(i.list, i.from, i.to);
@@ -1390,7 +1418,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
           h(
             'div',
             { class: 'choices shop-issues' },
-            ...kept.slice(0, i.shown).map((c) => choiceButton(c.image, `#${c.number}`, c.coverDate ?? '', () => checkIssue(s, c))),
+            ...kept.slice(0, i.shown).map((c) => choiceButton(c.image, `#${c.number}`, [c.coverDate, owned(c) ? 'owned' : ''].filter(Boolean).join(' \u00b7 '), () => checkIssue(s, c))),
           ),
           i.busy ? h('p', { class: 'muted' }, 'Getting its issues\u2026') : '',
           i.message ? h('p', { class: 'error' }, i.message, ' ', h('button', { class: 'linkish', type: 'button', onclick: () => void loadIssues(i) }, 'Try again')) : '',
@@ -1443,14 +1471,12 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     const other = (q: string): PickSeries => ({ key: '', name: q, title: q, run: '', publisher: '', seriesId: null, owned: 0, wanted: 0 });
     const fill = () => {
       const s = typed.series;
-      // One of your series, without its covers to pick from, needs the number.
-      optional.hidden = !!s && !issues;
       if (s) {
-        const go = h('button', { class: 'btn btn--primary btn--big btn--block', type: 'button', onclick: () => check(s) }, 'Check it');
+        const go = h('button', { class: 'btn btn--primary btn--big btn--block', type: 'button', onclick: () => check(s) }, typed.number.trim() ? 'Check it' : 'Show its issues');
         // The name again, because a long one doesn't fit the box.
         results.replaceChildren(h('p', { class: 'shop-title' }, s.name), h('p', { class: 'muted' }, [s.publisher, s.owned ? `${s.owned} owned` : '', s.wanted ? `${s.wanted} wanted` : ''].filter(Boolean).join(' \u00b7 ')), go);
         if (issues) {
-          // Reached from a name search: its covers, and the way back.
+          // Its covers, and the way back to the list it was picked from.
           const back = h(
             'button',
             {
@@ -1464,7 +1490,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
                 fill();
               },
             },
-            '\u2190 Search results',
+            found ? '\u2190 Search results' : '\u2190 Back',
           );
           if (!typed.number.trim()) go.remove();
           results.prepend(back);
@@ -1509,7 +1535,6 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     };
     // Typing the next comic puts the last answer away.
     const fresh = () => {
-      missing.hidden = true;
       if (!card.hidden) closeCard();
     };
     input.addEventListener('input', () => {
@@ -1546,9 +1571,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
           'div',
           { class: 'type-row' },
           h('label', { class: 'field' }, h('span', {}, 'Series'), input),
-          h('div', { class: 'field type-number' }, h('label', { for: 'type-number' }, h('span', {}, 'Number ', optional)), number, letters),
+          h('div', { class: 'field type-number' }, h('label', { for: 'type-number' }, h('span', {}, 'Number ', h('small', {}, 'optional'))), number, letters),
         ),
-        missing,
         results,
       ),
     );
