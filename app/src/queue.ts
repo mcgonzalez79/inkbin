@@ -4,7 +4,9 @@
 
 import { parseComicBarcode } from './barcode';
 import { addCopy, addForReview, issueTitle, type ReviewDetails } from './collection';
-import { runLookup, type SavedIssue } from './lookup';
+import { savedIssue } from './library';
+import { runLookup, type LookupResponse, type SavedIssue } from './lookup';
+import { sameRun } from './missinginfo';
 
 export type ItemState =
   | 'queued' // waiting its turn
@@ -15,9 +17,31 @@ export type ItemState =
   | 'unknown' // saved to the review queue (no database knows it)
   | 'failed'; // needs a Retry tap (for example the demo account's daily cap)
 
-export interface QueueItem {
+/** A comic named by series and issue instead of a barcode (Shop mode). */
+export interface TypedComic {
+  series: string;
+  run: string;
+  issue: string;
+  publisher: string;
+  /** The database series, when it is known. */
+  seriesId: number | null;
+}
+
+/** What Shop mode already knows about a comic it bought. */
+export interface EnqueueExtra {
+  /** What the owner paid. */
+  paid?: number | null;
+  /** The comic by name: looked up when there is no barcode, or no database knows the barcode. */
+  typed?: TypedComic;
+  /** Already looked up: only saving is left. */
+  issue?: SavedIssue;
+  title?: string;
+  cover?: string | null;
+}
+
+export interface QueueItem extends EnqueueExtra {
   id: string;
-  /** UPC plus add-on, as sent to the lookup. */
+  /** UPC plus add-on, as sent to the lookup. Empty for a comic given by name (see typed). */
   digits: string;
   boxId: number | null;
   /** The scanning session (or photo) it came from. */
@@ -30,8 +54,6 @@ export interface QueueItem {
   message?: string;
   /** "Incredible Hulk (1968) #181", once known. */
   title?: string;
-  cover?: string | null;
-  issue?: SavedIssue;
   review?: ReviewDetails;
   copyIds: number[];
 }
@@ -69,10 +91,7 @@ const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${
 function persist() {
   if (!storageKey) return;
   // Only unfinished work is kept; finished items live in memory for this visit's lists.
-  const pending = items.filter(isPending).map(({ issue: _issue, ...rest }) => ({
-    ...rest,
-    state: rest.state === 'looking' ? 'queued' : rest.state,
-  }));
+  const pending = items.filter(isPending).map((i) => ({ ...i, state: i.state === 'looking' ? 'queued' : i.state }));
   try {
     localStorage.setItem(storageKey, JSON.stringify(pending));
   } catch (e) {
@@ -96,7 +115,14 @@ export function startQueue(userId: string) {
   if (storageKey === key) return kick();
   storageKey = key;
   try {
-    items = (JSON.parse(localStorage.getItem(key) ?? '[]') as QueueItem[]).map((i) => ({ ...i, copyIds: i.copyIds ?? [] }));
+    items = (JSON.parse(localStorage.getItem(key) ?? '[]') as QueueItem[]).map((i) => ({
+      ...i,
+      copyIds: i.copyIds ?? [],
+      // Opening the app again is a fresh try, whatever went wrong last time.
+      state: 'queued' as const,
+      attempts: 0,
+      notBefore: 0,
+    }));
   } catch {
     items = [];
   }
@@ -121,9 +147,10 @@ export const queueItems = () => items;
 export const sessionItems = (session: string) => items.filter((i) => i.session === session);
 export const pendingCount = () => items.filter(isPending).length;
 
-/** Adds a barcode (UPC plus add-on) to the queue. */
-export function enqueue(digits: string, boxId: number | null, session: string): QueueItem {
+/** Adds a barcode (UPC plus add-on) to the queue, or, with extra.typed and no digits, a comic by name. */
+export function enqueue(digits: string, boxId: number | null, session: string, extra: EnqueueExtra = {}): QueueItem {
   const item: QueueItem = {
+    ...extra,
     id: newId(),
     digits,
     boxId,
@@ -139,6 +166,16 @@ export function enqueue(digits: string, boxId: number | null, session: string): 
   emit(item);
   kick();
   return item;
+}
+
+/** Takes an item off the queue before it is saved. False when it is too late (or being looked up right now). */
+export function dequeue(id: string): boolean {
+  const item = items.find((i) => i.id === id);
+  if (!item || !isPending(item) || item.state === 'looking') return false;
+  items = items.filter((i) => i !== item);
+  persist();
+  emit(null);
+  return true;
 }
 
 /** "+1 copy": another copy of the same comic, without scanning it again. */
@@ -207,19 +244,40 @@ async function work() {
 /** Seconds to wait after the nth failure to reach the lookup: 5, 15, 45, then every 2 minutes. */
 const backoff = (attempts: number) => Math.min(120, 5 * 3 ** Math.max(0, attempts - 1));
 
+/** Finds a comic by series and issue: Inkbin's own saved issues first, then the databases. */
+async function lookUpTyped(t: TypedComic): Promise<LookupResponse | { status: 'match'; issue: SavedIssue }> {
+  const saved = t.seriesId ? await savedIssue(t.seriesId, t.issue) : null;
+  if (saved) return { status: 'match', issue: saved };
+  const r = await runLookup({ series: t.series, issue: t.issue, run: t.run, publisher: t.publisher });
+  const same = r.status === 'choices' ? sameRun(r.choices, t.run) : null;
+  return same ? runLookup({ pick: { source: same.source, id: same.id } }) : r;
+}
+
+async function find(item: QueueItem): Promise<LookupResponse | { status: 'match'; issue: SavedIssue }> {
+  if (item.issue) return { status: 'match', issue: item.issue };
+  if (!item.digits && item.typed) return lookUpTyped(item.typed);
+  const r = await runLookup({ upc: item.digits });
+  return r.status === 'none' && item.typed ? lookUpTyped(item.typed) : r;
+}
+
 async function process(item: QueueItem) {
   update(item, { state: 'looking', attempts: item.attempts + 1, message: undefined });
   if (!navigator.onLine) {
     return update(item, { state: 'waiting', notBefore: Date.now() + 5000, message: 'Offline. Will look it up when you\u2019re back online.' });
   }
-  const r = await runLookup({ upc: item.digits });
+  const r = await find(item);
   if (r.status !== 'error' || !r.transient) failStreak = 0;
   const barcode = parseComicBarcode(item.digits.slice(0, 12), item.digits.slice(12) || null);
   const issueNumber = barcode?.issue != null ? String(barcode.issue) : undefined;
+  // What a comic that needs review keeps: its barcode, and what the owner said it was.
+  const known: Omit<ReviewDetails, 'reason'> = {
+    ...(item.digits ? { barcode: item.digits, issue_number: issueNumber } : {}),
+    ...(item.typed ? { series: item.typed.series, run: item.typed.run, issue: item.typed.issue, publisher: item.typed.publisher } : {}),
+  };
   try {
     switch (r.status) {
       case 'match': {
-        const copyId = await addCopy(r.issue, item.boxId, item.digits);
+        const copyId = await addCopy(r.issue, item.boxId, item.digits || undefined, item.paid ?? null);
         return update(item, {
           state: 'added',
           title: issueTitle(r.issue),
@@ -230,8 +288,7 @@ async function process(item: QueueItem) {
       }
       case 'choices': {
         const review: ReviewDetails = {
-          barcode: item.digits,
-          issue_number: issueNumber,
+          ...known,
           reason: 'several_matches',
           choices: r.choices.slice(0, 8).map((c) => ({
             source: c.source,
@@ -240,19 +297,19 @@ async function process(item: QueueItem) {
             image: c.image,
           })),
         };
-        const copyId = await addForReview(review, item.boxId);
+        const copyId = await addForReview(review, item.boxId, item.paid ?? null);
         return update(item, {
           state: 'review',
-          title: `${r.total} possible matches`,
+          title: item.typed ? item.title : `${r.total} possible matches`,
           cover: r.choices[0]?.image ?? null,
           review,
           copyIds: [copyId],
         });
       }
       case 'none': {
-        const review: ReviewDetails = { barcode: item.digits, issue_number: issueNumber, reason: 'not_found' };
-        const copyId = await addForReview(review, item.boxId);
-        return update(item, { state: 'unknown', title: 'Not in Metron or Comic Vine', review, copyIds: [copyId] });
+        const review: ReviewDetails = { ...known, reason: 'not_found' };
+        const copyId = await addForReview(review, item.boxId, item.paid ?? null);
+        return update(item, { state: 'unknown', title: item.typed ? item.title : 'Not in Metron or Comic Vine', review, copyIds: [copyId] });
       }
       case 'rate_limited': {
         // Everything else in the queue would get the same answer, so the whole queue waits.
@@ -286,7 +343,8 @@ async function process(item: QueueItem) {
 }
 
 function retryLater(item: QueueItem, message: string) {
-  if (item.attempts >= 6) return update(item, { state: 'failed', message });
+  // A purchase from Shop mode keeps trying: a shop can have no signal for hours.
+  if (item.attempts >= 6 && item.session !== 'shop') return update(item, { state: 'failed', message });
   const wait = backoff(item.attempts);
   update(item, { state: 'waiting', notBefore: Date.now() + wait * 1000, message: `${message} Trying again in ${wait} s.` });
 }

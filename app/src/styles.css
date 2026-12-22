@@ -1003,7 +1003,8 @@ a {
 .item strong {
   display: block;
 }
-.item .val {
+.item .val,
+.box-side .val {
   font: 800 italic 1.25rem var(--font-display);
 }
 .thumb {
@@ -1198,6 +1199,36 @@ a {
   background: var(--card);
   font-size: 0.85rem;
   font-weight: 700;
+}
+/* A comic, button or choice that needs a look: red edge, as in the Needs a look card. */
+.slot--look {
+  /* The gap keeps the edge visible around a red cover. */
+  padding: 3px;
+  border: 3px solid var(--hot);
+  background: var(--card);
+}
+.cap-look {
+  display: block;
+  color: var(--hot);
+}
+.tray + .where {
+  margin-top: 16px;
+}
+.btn--look,
+.seg--look .btn {
+  border: 2px solid var(--hot);
+}
+.seg--look .btn + .btn {
+  margin-left: -2px;
+}
+.note--look {
+  border: 2px solid var(--hot);
+}
+.note--look p {
+  margin: 0 0 8px;
+}
+.tray-line p {
+  margin: -4px 0 8px;
 }
 .slot.gap {
   border: 2px dashed var(--hot);
@@ -1533,12 +1564,30 @@ a.btn {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The value, then the arrows, down the right edge. A tap on the value opens the box too. */
+.box-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 10px 10px 0;
+}
+.box-card:has(.box-side) {
+  position: relative;
+}
+.box-card:has(.box-side) .box-card-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
 .box-order {
+  position: relative;
+  z-index: 1;
+  flex: 1;
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 6px;
-  padding: 8px 8px 8px 0;
 }
 .box-full {
   margin: 4px 0 2px;
@@ -2038,6 +2087,7 @@ button.slot.gap {
 }
 .sheet-head-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   flex: 1;
 }
@@ -2200,4 +2250,559 @@ button.slot.gap {
 .goal-row .seg .btn {
   padding-left: 12px;
   padding-right: 12px;
+}
+
+/* Milestone 10.6: Shop mode. The Check comics button beside Add comics, then its own full screen. */
+.home-buttons {
+  display: flex;
+  gap: 10px;
+}
+.home-buttons .btn {
+  flex: 1 1 auto;
+  width: auto;
+  padding: 8px 10px;
+  white-space: nowrap;
+}
+/* Add comics is the main one, so it gets the room that's left. */
+.home-buttons .btn--shop {
+  flex: none;
+  padding: 8px 18px;
+}
+.btn--shop {
+  gap: 8px;
+  padding: 8px 20px;
+  border-width: 2px;
+  text-decoration: none;
+}
+/* On a phone, the icon would make it as wide as Add comics. */
+@media (max-width: 480px) {
+  .home-buttons .btn--shop {
+    padding: 8px 12px;
+  }
+  .home-buttons .shop-icon {
+    display: none;
+  }
+}
+.shop-icon {
+  display: inline-flex;
+}
+
+.shop {
+  --want: #2f7d4a;
+  --want-ink: #fff8ea;
+  --have: #e8b92e;
+  --have-ink: #171412;
+  --new: #57504a;
+  --new-ink: #fff8ea;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.shop-top[hidden] {
+  display: none;
+}
+.shop-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+  border-bottom: var(--border) solid var(--line);
+}
+.shop-top h2 {
+  flex: 1;
+  font-size: 30px;
+}
+.shop-offline {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 700;
+  font-size: 14px;
+}
+/* Start, shopping list and trip: pages like any other, with the app's header scrolling away. */
+.shop-pane--start .shop-page,
+.shop-pane--list .shop-page,
+.shop-pane--trip .shop-page {
+  padding-top: max(16px, env(safe-area-inset-top));
+}
+.shop-link {
+  position: relative;
+  padding-right: 48px;
+}
+.shop-link::after {
+  content: '\2192';
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 22px;
+}
+.shop-main {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+.shop-pane {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+}
+/* The camera looks like the Add comics one, inside Shop mode so the card can cover its lower part. */
+.shop-pane--scan {
+  overflow: hidden;
+}
+.shop-pane--scan .scanner {
+  position: absolute;
+  z-index: auto;
+}
+.shop-scan-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.shop--card .shop-pane--scan .scanner-guide {
+  top: 16%;
+}
+.shop--card .shop-pane--scan .scanner-bottom {
+  bottom: var(--card-height, 0);
+  padding-bottom: 12px;
+}
+.shop--card .shop-pane--scan .scanner-buttons {
+  display: none;
+}
+.shop-page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 16px max(16px, env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.shop-page > p:first-child {
+  margin-top: 0;
+}
+.shop-page input[type='search'],
+.type-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 8.25rem;
+  gap: 0 12px;
+}
+.type-row .field small:not([hidden]) {
+  display: inline;
+  margin: 0;
+  color: var(--mute);
+  font-weight: 400;
+}
+.shop-series > .shop-results {
+  margin: -14px 0 4px;
+}
+.shop-series > .shop-results + .shop-publisher {
+  margin-top: 0;
+}
+.shop-series > .shop-title {
+  margin: 0;
+  font: 600 24px/1.1 var(--font-display);
+}
+.shop-series > .shop-title + .muted {
+  margin: 4px 0 12px;
+}
+.shop-issues {
+  margin: 8px 0;
+}
+.type-number {
+  position: relative;
+}
+.type-number input {
+  padding-right: 52px;
+}
+.type-letters {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 48px;
+  height: 44px;
+  border: 0;
+  background: none;
+  color: var(--mute);
+  font: 700 14px var(--font-body);
+  cursor: pointer;
+}
+.type-letters[aria-pressed='true'] {
+  color: var(--ink);
+  text-decoration: underline;
+}
+/* A real keyboard has letters already. */
+@media (hover: hover) and (pointer: fine) {
+  .type-letters {
+    display: none;
+  }
+  .type-number input {
+    padding-right: 12px;
+  }
+}
+/* The ways to check a comic, one under the other. */
+.shop-ways {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+.shop-page .shop-ways .btn {
+  gap: 12px;
+  margin: 0;
+}
+.shop-ways .btn:not(.btn--primary) {
+  border-width: 2px;
+}
+.shop-message {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+}
+
+/* The verdict: a color, but always the words too. */
+.shop-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: 760px;
+  max-height: 82%;
+  margin: 0 auto;
+  overflow: auto;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 3px solid var(--edge);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 -4px 18px rgb(0 0 0 / 0.35);
+}
+.shop-verdict {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 8px 10px 16px;
+  background: var(--new);
+  color: var(--new-ink);
+}
+.shop-verdict h3 {
+  font-size: clamp(30px, 9.5vw, 46px);
+}
+.shop-card--want .shop-verdict,
+.shop-card--bought .shop-verdict {
+  background: var(--want);
+  color: var(--want-ink);
+}
+.shop-card--have .shop-verdict {
+  background: var(--have);
+  color: var(--have-ink);
+}
+.shop-x {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 24px;
+  cursor: pointer;
+}
+.shop-x:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -4px;
+}
+.shop-card-body {
+  padding: 14px 16px 16px;
+}
+.shop-about {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.shop-about .cover {
+  flex: none;
+  width: 84px;
+}
+.shop-about p {
+  margin: 0 0 4px;
+}
+.shop-about .shop-title {
+  font: 600 24px/1.1 var(--font-display);
+}
+.shop-more {
+  min-height: 44px;
+  padding: 0;
+}
+.shop-results {
+  display: block;
+  min-height: 44px;
+  margin: -8px 0 4px;
+  padding: 0;
+}
+.shop-copies {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.shop-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.shop-buttons .btn {
+  flex: 1 1 auto;
+  min-height: 52px;
+}
+.shop-card .choices {
+  margin-top: 8px;
+}
+.choices-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+.choices-more p {
+  margin: 0;
+}
+.narrow {
+  margin: 4px 0 8px;
+}
+.narrow summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 700;
+}
+.narrow summary::before {
+  content: '';
+  margin-right: 8px;
+  border: 5px solid transparent;
+  border-left: 8px solid currentColor;
+  border-right: 0;
+}
+.narrow[open] summary::before {
+  transform: rotate(90deg);
+}
+.narrow summary::-webkit-details-marker {
+  display: none;
+}
+.narrow-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 12px;
+}
+.narrow-fields .field {
+  margin-bottom: 10px;
+}
+.narrow-years {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+}
+.field.found-years {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 14px;
+}
+.found-years span {
+  margin: 0;
+  font-weight: 700;
+}
+.found-years input {
+  width: 6.5em;
+}
+.choices-none {
+  margin: 14px 0 0;
+}
+.narrow-buttons {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.shop-pay {
+  margin-top: 14px;
+}
+.shop-pay label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+.shop-pay input {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  padding: 6px 12px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+  font: 600 26px var(--font-display);
+}
+
+.shop-series {
+  margin-top: 12px;
+}
+.shop-page .btn--block + .btn--block {
+  margin-top: 10px;
+}
+
+.shop-publisher {
+  margin: 20px 0 6px;
+  font-size: 24px;
+}
+.shop-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-top: var(--border) solid var(--line);
+}
+.shop-chips {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.shop-chip {
+  min-width: 48px;
+  min-height: 44px;
+  padding: 4px 10px;
+  border: var(--border) solid var(--btn-edge);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 600 19px var(--font-display);
+  cursor: pointer;
+}
+
+.trip-total {
+  margin: 4px 0;
+  font: 800 italic 38px/1.05 var(--font-display);
+  text-transform: uppercase;
+}
+.shop-items {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.shop-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: var(--border) solid var(--line);
+  border-left: 8px solid var(--new);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: 16px var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.shop-item span {
+  flex: none;
+  max-width: 45%;
+  text-align: right;
+  font-size: 14px;
+}
+.shop-item--want,
+.shop-item--bought {
+  border-left-color: var(--want);
+}
+.shop-item--have {
+  border-left-color: var(--have);
+}
+.shop-all {
+  margin-top: 10px;
+}
+.shop-other {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: var(--border) solid var(--line);
+}
+.shop-other + p {
+  margin: 0 0 10px;
+}
+.shop-find {
+  gap: 10px;
+  border-width: 2px;
+}
+.shop-find > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The full-size cover, over everything. */
+.cover--zoom {
+  cursor: zoom-in;
+}
+.cover-view {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: rgb(10 10 12 / 0.94);
+  color: #fff;
+}
+.cover-view::backdrop {
+  background: none;
+}
+.cover-stage {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: zoom-out;
+}
+.cover-stage.zoomed {
+  cursor: grab;
+}
+.cover-stage img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  -webkit-touch-callout: none;
+}
+.cover-x {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: 12px;
+  width: 44px;
+  height: 44px;
+  border: 1.5px solid rgb(255 255 255 / 0.6);
+  border-radius: var(--radius);
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font-size: 18px;
+  cursor: pointer;
 }

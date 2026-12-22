@@ -131,7 +131,7 @@ export function metWants(wants: Want[], series: Series[]): Want[] {
   const bySeries = new Map<string, Comic[]>();
   for (const s of series) {
     for (const c of s.comics) {
-      for (const k of new Set([s.key, c.key])) bySeries.set(k, [...(bySeries.get(k) ?? []), c]);
+      for (const k of new Set([s.key, c.key, `m:${manualKey(s.title, s.run)}`])) bySeries.set(k, [...(bySeries.get(k) ?? []), c]);
     }
   }
   return wants.filter((w) =>
@@ -217,8 +217,19 @@ export function parseIssueList(text: string): string[] {
   return [...new Set(out)];
 }
 
+/** A wanted_comics row as inserted. */
+export interface WantRow extends Record<string, unknown> {
+  series_key: string;
+  series_id: number | null;
+  issue_id: number | null;
+  title: string;
+  run: string;
+  issue: string;
+  variant: string;
+}
+
 /** The wanted_comics row for picking an issue of a series (one you own, or one typed in). */
-export function wantRow(s: { key?: string; title: string; run: string; seriesId?: number | null }, issue: string, variant = '', issueId: number | null = null) {
+export function wantRow(s: { key?: string; title: string; run: string; seriesId?: number | null }, issue: string, variant = '', issueId: number | null = null): WantRow {
   const key = s.key ?? (s.seriesId ? `s:${s.seriesId}` : `m:${manualKey(s.title, s.run)}`);
   return {
     series_key: key,
@@ -301,3 +312,6 @@ export function valueChange(c: Pick<Comic, 'value'>, typed: string, now = new Da
 /** Money with cents when it has them and is small: "$3.50", "$1,200". */
 export const price = (n: number) =>
   n < 100 && Math.round(n * 100) % 100 !== 0 ? `$${n.toFixed(2)}` : `$${Math.round(n).toLocaleString('en-US')}`;
+
+/** What was paid, to the cent: "$4", "$120.50". */
+export const paidPrice = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;

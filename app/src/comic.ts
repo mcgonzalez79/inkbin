@@ -1,5 +1,6 @@
 // The read-only issue card, and the edit sheet behind its Edit button (also used for Add by hand).
 
+import { zoomable } from './cover-view';
 import { h } from './dom';
 import { showMessage, showUndo } from './undo';
 import {
@@ -11,8 +12,10 @@ import {
   saveComic,
   signComics,
   thumbUrl,
+  updateCopies,
   type LinkedIssue,
 } from './library';
+import { paidPrice } from './tally';
 import { runLookup, type Candidate, type Credit, type LookupRequest, type SavedIssue } from './lookup';
 import {
   boxIdOf,
@@ -201,6 +204,7 @@ export async function showComic(c: Comic, ctx: ComicContext) {
   if (c.characters.length) add('Characters', nameList(c.characters));
   add('Condition', c.condition);
   add('Estimated value', c.value ? money(c.value) : '');
+  add('Price paid', c.paid === null ? '' : paidPrice(c.paid));
   add('Notes', c.notes);
 
   const photoNote = h('p', { class: 'muted small', role: 'status' });
@@ -230,13 +234,32 @@ export async function showComic(c: Comic, ctx: ComicContext) {
       : '';
 
   const del = h('button', { class: 'btn btn--small btn--danger', type: 'button' }, 'Delete') as HTMLButtonElement;
+  let armed = false;
   del.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      del.textContent = 'Tap again to delete';
+      return;
+    }
     del.disabled = true;
     try {
       close();
       await deleteAndOffer([c], ctx, comicTitle(c));
     } catch (e) {
       showMessage(e instanceof Error ? e.message : 'Could not delete it.');
+    }
+  });
+
+  const right = h('button', { class: 'btn btn--small btn--look', type: 'button' }, 'Yes, they\u2019re right') as HTMLButtonElement;
+  right.addEventListener('click', async () => {
+    right.disabled = true;
+    try {
+      await updateCopies([{ id: c.id, row: { needs_review: false } }]);
+      close();
+      await ctx.changed();
+    } catch (e) {
+      right.disabled = false;
+      photoNote.textContent = e instanceof Error ? e.message : 'Could not save it.';
     }
   });
 
@@ -260,14 +283,21 @@ export async function showComic(c: Comic, ctx: ComicContext) {
     h(
       'div',
       { class: 'card-top' },
-      h('div', { class: 'card-cover' }, thumb(c, 'cover'), coverLabel ? h('p', { class: 'muted small' }, coverLabel) : ''),
+      h('div', { class: 'card-cover' }, zoomable(thumb(c, 'cover'), comicTitle(c)), coverLabel ? h('p', { class: 'muted small' }, coverLabel) : ''),
       h(
         'div',
         {},
         h('h2', {}, comicTitle(c)),
         c.needsReview
-          ? h('p', { class: 'note' }, 'Scanned details are guesses until you confirm them. Tap Edit to correct them.')
-          : '',
+          ? h(
+              'div',
+              { class: 'note note--look' },
+              h('p', {}, h('strong', {}, 'To review. '), 'Are these details right? If not, tap Edit to correct them.'),
+              right,
+            )
+          : yearVerified(c)
+            ? ''
+            : h('p', { class: 'note note--look' }, h('strong', {}, 'Year to check. '), 'Compare it with the year printed in the comic, then tap Edit to confirm or correct it.'),
         c.ownPhoto
           ? ''
           : h(
@@ -298,6 +328,7 @@ const LABELS: Array<[keyof ComicFields, string, Record<string, string>?]> = [
   ['characters', 'Characters (comma separated)'],
   ['condition', 'Condition', { placeholder: 'VF 8.0' }],
   ['value', 'Estimated value (USD)', { inputmode: 'decimal' }],
+  ['paid', 'Price paid (USD)', { inputmode: 'decimal' }],
   ['notes', 'Notes'],
 ];
 
@@ -396,7 +427,7 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
   if (startBox !== null) boxSelect.value = String(startBox);
   const boxField = boxList.length > 1 ? h('label', { class: 'field' }, h('span', {}, 'Box'), boxSelect) : '';
 
-  const cover = h('div', { class: 'edit-cover' }, thumb(c, 'cover'));
+  const cover = h('div', { class: 'edit-cover' }, zoomable(thumb(c, 'cover'), c ? comicTitle(c) : 'this comic'));
   const lookupArea = h('div', { class: 'lookup-area', 'aria-live': 'polite' });
   const message = h('p', { class: 'error', role: 'alert' });
   message.hidden = true;
@@ -470,7 +501,7 @@ export function editComic(c: Comic | null, ctx: ComicContext, review?: ReviewSte
     if (inputs.year.value === linked.fields.year) yearChecked.checked = true;
     const art = issue.cover_image_url;
     cover.replaceChildren(
-      art ? h('img', { class: 'cover', src: art, alt: '', referrerpolicy: 'no-referrer' }) : thumb(null, 'cover'),
+      art ? zoomable(h('img', { class: 'cover', src: art, alt: '', referrerpolicy: 'no-referrer' }), `${issue.series.title} #${issue.issue_number}`) : thumb(null, 'cover'),
     );
     showLinked(credit.name, credit);
   };

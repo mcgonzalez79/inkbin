@@ -4,7 +4,8 @@
 // it" box, and one year for all unchecked rows. A year counts as verified when it was printed,
 // came from the comic database, or the owner entered or checked it.
 
-import { openSheet, thumb } from './comic';
+import { zoomable } from './cover-view';
+import { comicTitle, openSheet, thumb } from './comic';
 import { h } from './dom';
 import { signComics, updateCopies } from './library';
 import { plural, yearChange, yearsToCheck, type Comic, type Series } from './model';
@@ -57,7 +58,7 @@ export async function checkYears({ series, changed }: YearSheetOptions) {
       return h(
         'div',
         { class: 'year-row' },
-        thumb(c),
+        zoomable(thumb(c), comicTitle(c)),
         h('div', {}, h('strong', {}, `#${c.issue || '?'}`), h('div', { class: 'small muted' }, meta || why)),
         year,
         h('label', { class: 'check year-box' }, box, h('span', { class: 'small' }, 'Checked')),

@@ -2,7 +2,7 @@
 
 import { backupFileName, buildBackup, fingerprint, parseBackup, planRestore, shownDetails, toCsv, type Backup, type BackupCopy, type BoxRow, type FullCopyRow, type WantedRow } from './backup';
 import { deleteConfirmed, deleteSummary } from './danger';
-import { loadSamples, onSampleProgress, removeSamples, sampleRunning } from './samples';
+import { loadSamples, removeSamples, sampleRunning, showSampleProgress } from './samples';
 import { h } from './dom';
 import { openSheet } from './comic';
 import type { Library } from './library';
@@ -49,7 +49,10 @@ async function loadAll(): Promise<{
 }> {
   const rows: FullCopyRow[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase!.from('copies').select(FULL_COLUMNS).order('id').range(from, from + 999);
+    const page = (columns: string) => supabase!.from('copies').select(columns).order('id').range(from, from + 999);
+    let { data, error } = await page(`price_paid, ${FULL_COLUMNS}`);
+    // Before the price_paid migration runs, back up without it.
+    if (error && /price_paid/.test(error.message)) ({ data, error } = await page(FULL_COLUMNS));
     if (error) throw new Error(`Could not read your comics: ${error.message}`);
     rows.push(...((data ?? []) as unknown as FullCopyRow[]));
     if (!data || data.length < 1000) break;
@@ -323,7 +326,8 @@ export function settingsPage(o: SettingsOptions): Array<Node | string> {
 
       h('h3', {}, 'Account'),
       h('p', {}, `Signed in as ${o.email}${o.isDemo ? ' (demo account)' : ''}.`),
-      h('button', { class: 'btn', type: 'button', onclick: () => supabase!.auth.signOut() }, 'Sign out'),
+      // This device only: the default also ends the sign-in on your other devices.
+      h('button', { class: 'btn', type: 'button', onclick: () => supabase!.auth.signOut({ scope: 'local' }) }, 'Sign out'),
 
       ...sampleSection(o),
 
@@ -370,11 +374,7 @@ function sampleSection(o: SettingsOptions): Array<Node | string> {
   const label = o.isDemo ? 'Reset demo' : 'Remove sample comics';
   const btn = h('button', { class: 'btn btn--small', type: 'button' }, label) as HTMLButtonElement;
   btn.disabled = sampleRunning();
-  const stop = onSampleProgress((text, error) => {
-    if (!line.isConnected && !sampleRunning()) return stop();
-    line.textContent = text;
-    line.classList.toggle('error', error);
-  });
+  showSampleProgress(line);
   let armed = false;
   btn.addEventListener('click', async () => {
     if (!armed) {

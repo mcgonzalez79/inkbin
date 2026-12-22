@@ -1,8 +1,8 @@
 // The demo account's sample collection: about 40 comics across 6 series, so every screen
 // has something to show. Two complete or nearly complete full runs (gaps to fill), a long
-// ongoing run for the wanted list, a few keys with values, a one-comic series, a series with
-// no goal yet sitting in the inbox, a few comics waiting for review, a few years to check,
-// one duplicate and one comic no database knows.
+// ongoing run for the wanted list, a few keys with values, a one-comic series, one duplicate
+// and one comic no database knows. Only two things need a look, one comic to review and one
+// year to check: enough to show what that means without greeting someone new with chores.
 //
 // Every comic but the last is looked up in Metron (Comic Vine as fallback) the first time,
 // so covers and details come from the database. After that the issues are in the shared
@@ -50,6 +50,7 @@ export interface SampleWant {
 
 /** A comic saved exactly as typed, not found in any database. */
 export interface SampleManual {
+  goal: Goal;
   details: Record<string, string>;
   box: string | null;
   needsReview: boolean;
@@ -68,8 +69,8 @@ export const SAMPLE_SERIES: SampleSeries[] = [
   { key: 'tlh', title: 'Batman: The Long Halloween', run: 1996, goal: 'full_run' },
   { key: 'saga', title: 'Saga', run: 2012, goal: 'full_run', featured: true },
   { key: 'asm', title: 'Amazing Spider-Man', run: 1963, goal: 'just_what_i_have' },
-  { key: 'hulk', title: 'Incredible Hulk', run: 1968, goal: null },
-  { key: 'msm', title: 'Ms. Marvel', run: 2014, goal: null },
+  { key: 'hulk', title: 'Incredible Hulk', run: 1968, goal: 'just_what_i_have' },
+  { key: 'msm', title: 'Ms. Marvel', run: 2014, goal: 'just_what_i_have' },
 ];
 
 const run = (series: string, from: number, to: number, box: string | null, daysAgo: number, skip: number[] = []) =>
@@ -92,33 +93,32 @@ export const SAMPLE_COMICS: SampleComic[] = [
     '1': { value: 25, condition: 'NM 9.4' },
     '13': { value: 12 },
   }),
-  // A long ongoing run: the start of it, plus the next issue still waiting for review.
+  // A long ongoing run: the start of it, plus the next issue waiting for review.
   ...withExtras(run('saga', 1, 8, 'Long box 1', 30), {
     '1': { value: 120, condition: 'NM 9.4' },
-    '8': { needsReview: true, box: null, daysAgo: 2 },
+    '8': { needsReview: true, daysAgo: 2 },
   }),
   // The duplicate: a second Saga #1, kept with the keys.
   { series: 'saga', issue: '1', box: 'Keys', value: 120, condition: 'VF/NM 9.0', notes: 'Second copy, for trading.', daysAgo: 20 },
   // A few keys, collected on their own.
   { series: 'asm', issue: '129', box: 'Keys', value: 1100, condition: 'VG 4.0', unverifiedYear: true, notes: 'First Punisher.', daysAgo: 90 },
-  { series: 'asm', issue: '194', box: 'Keys', value: 200, condition: 'FN 6.0', unverifiedYear: true, notes: 'First Black Cat.', daysAgo: 90 },
+  { series: 'asm', issue: '194', box: 'Keys', value: 200, condition: 'FN 6.0', notes: 'First Black Cat.', daysAgo: 90 },
   { series: 'asm', issue: '300', box: 'Keys', value: 550, condition: 'VF 8.0', notes: 'First full Venom.', daysAgo: 90 },
-  // A series with one comic and no goal yet.
+  // A series with one comic.
   { series: 'hulk', issue: '181', box: 'Keys', value: 1500, condition: 'GD 2.0', notes: 'First full Wolverine.', daysAgo: 75 },
-  // Just scanned: still in the inbox, no goal yet, a gap at #6, one to review, one year to check.
-  ...withExtras(run('msm', 1, 7, null, 1, [6]), {
+  // Added this week, with a gap at #6 that is on the wanted list.
+  ...withExtras(run('msm', 1, 7, 'Long box 2', 1, [6]), {
     '1': { value: 60 },
-    '3': { unverifiedYear: true },
-    '7': { needsReview: true },
   }),
 ];
 
 export const SAMPLE_MANUAL: SampleManual[] = [
   {
     details: { series: 'Ink & Ash', issue: '1', publisher: 'Self-published', year: '2019' },
-    box: null,
-    needsReview: true,
-    unverifiedYear: true,
+    goal: 'just_what_i_have',
+    box: 'Long box 2',
+    needsReview: false,
+    unverifiedYear: false,
     daysAgo: 1,
   },
 ];

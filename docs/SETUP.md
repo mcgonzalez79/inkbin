@@ -301,7 +301,7 @@ database functions for Delete all data, Remove sample comics and the demo reset.
 
 It deploys with the lookup function when this merges to main (section 6), and uses the
 same Metron and Comic Vine secrets. It loads the sample collection: about 40 comics in 6
-series, 3 boxes, a few comics to review and years to check, gaps, a duplicate and a short
+series, 3 boxes, one comic to review, one year to check, gaps, a duplicate and a short
 wanted list. Every row it adds is marked as a sample.
 
 The very first load looks each sample comic up in Metron, which allows about 18 lookups
@@ -348,3 +348,32 @@ npm run dev
 ```
 
 `npm test` runs the app's unit tests (barcode parsing; the collection model behind the core screens: missing issues, grouping, search; and backups, restore and CSV export). `npm run icons` redraws the logo SVGs and PNG icons in `app/public/brand/`.
+
+## 12. Check comics (Shop mode)
+
+### Run the price paid migration
+
+In **SQL Editor**, run `supabase/migrations/20261225000000_price_paid.sql` (safe to run
+again). It adds an optional `price_paid` to each comic. Until it runs, Check comics still
+works, and a price typed there is kept in the comic's notes instead.
+
+### Using it
+
+**Check comics** on the home screen (or a long press on the app's icon on Android) answers
+"should I buy this?" without adding anything:
+
+- **Scan a comic** (by its barcode) turns the camera on. It never opens by itself, and **Done** turns it off.
+- **Type it in**: type the series and the number together, then tap one of your series or look it up. Without a number, the search lists the series with that name, and tapping one shows its issues. Many matches can be narrowed by number, years on the cover and publisher.
+- The answer: green *You want this* (on the wanted list, or a gap in a full run),
+  yellow *You already have it* (which box, condition, value) or gray *Not in your collection*.
+- **Shopping list**: everything wanted, by publisher, series and number.
+- **This trip**: the comics checked, and any bought, until **Finish trip**.
+
+**Bought it** puts the comic in the inbox bin, with the price paid if one is typed.
+
+### With no signal
+
+The phone keeps a copy of the collection and wanted list, refreshed every time they load.
+Signing out removes it. With no signal, comics you own or want are answered from that copy;
+a barcode is recognized when you own an issue of the same series that was matched by barcode.
+Purchases and new wants wait on the phone and are sent once there is a signal.

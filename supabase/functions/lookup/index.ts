@@ -1,8 +1,8 @@
 // lookup: find a comic in Metron, then Comic Vine, save it to series and issues, and return it.
 //
 // POST with the signed-in user's token (supabase.functions.invoke('lookup', { body })).
-// Body: { series, issue, run?, year?, publisher? } | { q: "hulk 181" } | { upc } | { pick: { source, id, upc? } }
-// Answers 200 with { status: 'match' | 'choices' | 'none' | 'rate_limited' | 'demo_limit' | 'error', ... }.
+// Body: { series, issue, run?, year?, publisher? } | { q: "hulk 181" } | { upc } | { find: "hulk" } | { browse: { source, id, page? } } | { pick: { source, id, upc? } }
+// Answers 200 with { status: 'match' | 'choices' | 'series' | 'issues' | 'none' | 'rate_limited' | 'demo_limit' | 'error', ... }.
 //
 // Secrets (Supabase, Edge Functions, Secrets): METRON_USERNAME, METRON_PASSWORD,
 // COMICVINE_API_KEY, and optionally COMICVINE_ENABLED=false and DEMO_DAILY_LOOKUPS.

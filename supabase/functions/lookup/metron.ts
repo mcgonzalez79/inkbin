@@ -2,13 +2,19 @@
 // Data is CC BY-SA 4.0, so the app credits Metron wherever it shows it.
 // Limits: 20 requests a minute and 5,000 a day per account; we stay a little under.
 
-import type { Candidate, Fetcher, IssueDetail, Provider, RateLimit, SearchQuery, SeriesDetail } from './types.ts';
+import type { Candidate, Fetcher, FoundSeries, IssueDetail, Provider, RateLimit, SearchQuery, SeriesDetail } from './types.ts';
+import { inYears } from './query.ts';
 
 const API = 'https://metron.cloud/api/';
 export const METRON_LIMITS: RateLimit[] = [
   { seconds: 60, max: 18 },
   { seconds: 86400, max: 4800 },
 ];
+
+/** Most pages read for one typed search. */
+const MAX_PAGES = 3;
+/** Metron filters by one cover year, not a range. Up to this many years are asked for one by one. */
+const MAX_YEARS = 5;
 
 interface Named {
   id: number;
@@ -48,8 +54,18 @@ interface MetronSeries {
   publisher: Named | null;
   genres?: Named[];
 }
+/** A series in a list: the name has its start year on the end, like "Hulk (1999)". */
+interface MetronListSeries {
+  id: number;
+  series: string;
+  year_began: number | null;
+  year_end?: number | null;
+  issue_count: number | null;
+  publisher?: Named | null;
+}
 interface MetronList<T> {
   count: number;
+  next?: string | null;
   results: T[];
 }
 
@@ -87,9 +103,28 @@ export function metronProvider(fetcher: Fetcher, username: string, password: str
     url: null,
   });
 
-  const list = async (params: Record<string, string | number | undefined>) => {
-    const data = await get<MetronList<MetronListIssue>>('issue/', params, 7);
-    return { candidates: (data.results ?? []).map(toCandidate), total: data.count ?? 0 };
+  /** Metron answers a page at a time, in name order, so a common name needs a few pages to reach the closest ones. */
+  const pagesOf = async <T>(path: string, params: Record<string, string | number | undefined>, pages: number) => {
+    const data = await get<MetronList<T>>(path, params, 7);
+    const total = data.count ?? 0;
+    const results = [...(data.results ?? [])];
+    for (let page = 2; page <= pages && results.length > 0 && results.length < total; page++) {
+      try {
+        const next = await get<MetronList<T>>(path, { ...params, page }, 7);
+        if (!next.results?.length) break;
+        results.push(...next.results);
+      } catch (e) {
+        // The first page is still a useful answer.
+        console.error('metron: a further page failed', e);
+        break;
+      }
+    }
+    return { results, total };
+  };
+
+  const list = async (params: Record<string, string | number | undefined>, pages = 1) => {
+    const { results, total } = await pagesOf<MetronListIssue>('issue/', params, pages);
+    return { candidates: results.map(toCandidate), total };
   };
 
   const series = async (id: number): Promise<SeriesDetail> => {
@@ -112,15 +147,52 @@ export function metronProvider(fetcher: Fetcher, username: string, password: str
   return {
     source: 'metron',
 
-    search: (q: SearchQuery) =>
-      list({
+    async search(q: SearchQuery) {
+      const params = {
         series_name: q.series,
         number: q.issue,
         series_year_began: q.runYear,
         series_volume: q.runVolume,
         cover_year: q.year,
         publisher_name: q.publisher,
-      }),
+      };
+      if (!q.year || !q.yearTo) return list(params, MAX_PAGES);
+      if (q.yearTo - q.year < MAX_YEARS) {
+        const found: Candidate[] = [];
+        let total = 0;
+        for (let year = q.year; year <= q.yearTo; year++) {
+          const one = await list({ ...params, cover_year: year });
+          found.push(...one.candidates);
+          total += one.total;
+        }
+        return { candidates: found, total };
+      }
+      // A long range: read the matches from every year and keep the ones in it.
+      const all = await list({ ...params, cover_year: undefined }, MAX_PAGES);
+      const kept = all.candidates.filter((c) => inYears(c.coverDate ? Number(c.coverDate.slice(0, 4)) : null, q));
+      return { candidates: kept, total: kept.length, partial: all.candidates.length < all.total };
+    },
+
+    async findSeries(name: string) {
+      const { results, total } = await pagesOf<MetronListSeries>('series/', { name }, MAX_PAGES);
+      const series = results.map(
+        (s): FoundSeries => ({
+          source: 'metron',
+          id: s.id,
+          series: s.series.replace(/\s*\(\d{4}\)$/, ''),
+          startYear: s.year_began ?? null,
+          endYear: s.year_end ?? null,
+          publisher: s.publisher?.name ?? null,
+          issues: s.issue_count ?? null,
+        }),
+      );
+      return { series, total };
+    },
+
+    async seriesIssues(id: number, page: number) {
+      const data = await get<MetronList<MetronListIssue>>(`series/${id}/issue_list/`, { page: page > 1 ? page : undefined }, 7);
+      return { candidates: (data.results ?? []).map(toCandidate), total: data.count ?? 0, next: data.next ? page + 1 : null };
+    },
 
     async searchUpc(upc: string) {
       const exact = await list({ upc });

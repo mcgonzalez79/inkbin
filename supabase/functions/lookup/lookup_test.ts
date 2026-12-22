@@ -3,7 +3,7 @@ import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { comicVineProvider } from './comicvine.ts';
 import { comicVineEnabled, lookup, withAddOn } from './lookup.ts';
 import { metronProvider } from './metron.ts';
-import { coverName, normalizeIssue, normalizeUpc, parseShortSearch, readAddOn, titleMatches, toSearchQuery } from './query.ts';
+import { closestFirst, coverName, normalizeIssue, normalizeUpc, parseShortSearch, readAddOn, titleMatches, toSearchQuery } from './query.ts';
 import { copyCover, coverPrefix } from './store.ts';
 import { RateLimited } from './types.ts';
 import type { Fetcher, IssueDetail, SavedIssue } from './types.ts';
@@ -40,6 +40,18 @@ Deno.test('typed fields become a query', () => {
   assertEquals(typeof toSearchQuery({ series: 'X-Men' }), 'string');
 });
 
+Deno.test('a cover year can be a range', () => {
+  const years = (year: string) => {
+    const q = toSearchQuery({ series: 'Hulk', issue: '1', year });
+    return typeof q === 'string' ? q : [q.year, q.yearTo];
+  };
+  assertEquals(years('1974'), [1974, undefined]);
+  assertEquals(years('1974-1980'), [1974, 1980]);
+  assertEquals(years('1980 \u2013 1974'), [1974, 1980]);
+  assertEquals(years('1974-1974'), [1974, undefined]);
+  assertEquals(years('74-80'), [undefined, undefined]);
+});
+
 Deno.test('barcodes keep 12 or 17 digits', () => {
   assertEquals(normalizeUpc('7 59606 08954 7 00111'), '75960608954700111');
   assertEquals(normalizeUpc('759606089547'), '759606089547');
@@ -50,6 +62,17 @@ Deno.test('title matching ignores case, punctuation and "the"', () => {
   assert(titleMatches('The Incredible Hulk', 'incredible hulk'));
   assert(titleMatches('Amazing Spider-Man', 'amazing spider man'));
   assert(!titleMatches('Hulk', 'incredible hulk'));
+});
+
+Deno.test('the closest series names come first', () => {
+  const order = (names: string[], q: string) => closestFirst(names.map((series) => ({ series })), q).map((c) => c.series);
+  assertEquals(
+    order(['Absolute Carnage: Immortal Hulk', 'All New Savage She-Hulk', 'Captain Universe / Hulk', 'Fall of the Hulks: Alpha', 'Hulk', 'Hulk 2099', 'She-Hulk', 'The Incredible Hulk'], 'hulk'),
+    ['Hulk', 'The Incredible Hulk', 'Hulk 2099', 'Captain Universe / Hulk', 'Absolute Carnage: Immortal Hulk', 'She-Hulk', 'All New Savage She-Hulk', 'Fall of the Hulks: Alpha'],
+  );
+  assertEquals(order(['Spider-Man 2099', 'The Amazing Spider-Man', 'Spider-Man'], 'spider man'), ['Spider-Man', 'The Amazing Spider-Man', 'Spider-Man 2099']);
+  assertEquals(order(['Marvel Tales', 'The Uncanny X-Men', 'X-Men'], 'The X-Men'), ['X-Men', 'The Uncanny X-Men', 'Marvel Tales']);
+  assertEquals(order(['B', 'A'], '?!'), ['B', 'A']);
 });
 
 Deno.test('Comic Vine switch', () => {
@@ -133,6 +156,37 @@ Deno.test('Metron: one result is fetched in full', async () => {
   assertEquals(detail.creators, [{ name: 'Len Wein', roles: ['Writer'] }]);
   assertEquals(detail.genres, ['Super-Hero']);
   assertEquals(detail.year, 1974);
+});
+
+Deno.test('Metron: a common name reads further pages, and keeps what it has if one fails', async () => {
+  const asked: (string | null)[] = [];
+  const pages = (failOn: string): Fetcher => (url) => {
+    const page = url.searchParams.get('page');
+    asked.push(page);
+    if (page === failOn) return Promise.reject(new RateLimited('metron', 30));
+    return Promise.resolve({ count: 9, results: [listItem(Number(page ?? 1) * 10, 1968), listItem(Number(page ?? 1) * 10 + 1, 1999)] });
+  };
+  const all = await metronProvider(pages('none'), 'u', 'p').search({ series: 'hulk', issue: '1' });
+  assertEquals(asked, [null, '2', '3']);
+  assertEquals([all.candidates.length, all.total], [6, 9]);
+  const some = await metronProvider(pages('3'), 'u', 'p').search({ series: 'hulk', issue: '1' });
+  assertEquals([some.candidates.length, some.total], [4, 9]);
+});
+
+Deno.test('Metron: a short range asks year by year; a long one reads every year and keeps the ones in it', async () => {
+  const asked: (string | null)[] = [];
+  const fetcher: Fetcher = (url) => {
+    const year = url.searchParams.get('cover_year');
+    asked.push(year);
+    if (year) return Promise.resolve({ count: 1, results: [listItem(Number(year), Number(year))] });
+    if (url.searchParams.get('page')) return Promise.resolve({ count: 9, results: [] });
+    return Promise.resolve({ count: 9, results: [1962, 1974, 1980, 1999].map((y) => listItem(y, y)) });
+  };
+  const metron = metronProvider(fetcher, 'u', 'p');
+  const short = await metron.search({ series: 'hulk', issue: '1', year: 1974, yearTo: 1976 });
+  assertEquals([asked, short.total], [['1974', '1975', '1976'], 3]);
+  const long = await metron.search({ series: 'hulk', issue: '1', year: 1970, yearTo: 1985 });
+  assertEquals([long.candidates.map((c) => c.id), long.total, long.partial], [[1974, 1980], 2, true]);
 });
 
 Deno.test('Metron: a variant barcode picks the variant cover', async () => {
@@ -220,6 +274,8 @@ const provider = (source: 'metron' | 'comicvine', total: number) => ({
     this.calls++;
     return Promise.resolve({ candidates: Array.from({ length: total }, (_, i) => ({ ...listItemCandidate(source), id: i + 1 })), total });
   },
+  findSeries: () => Promise.resolve({ series: ['She-Hulk', 'The Incredible Hulk', 'Hulk'].slice(0, total).map((series, id) => ({ source, id, series, startYear: 1999, endYear: null, publisher: 'Marvel', issues: 10 })), total }),
+  seriesIssues: (_id: number, page: number) => Promise.resolve({ candidates: [listItemCandidate(source)], total, next: page < 2 ? page + 1 : null }),
   getIssue(id: number) {
     return Promise.resolve({ source, id, number: '181', series: { title: source } } as unknown as IssueDetail);
   },
@@ -262,6 +318,36 @@ Deno.test('lookup: several results are choices', async () => {
   const r = await lookup({ series: 'hulk', issue: '181' }, { metron: provider('metron', 3), comicvine: null, save: saved });
   assertEquals(r.status, 'choices');
   assertEquals(r.status === 'choices' && r.choices.length, 3);
+});
+
+Deno.test('lookup: a name without a number lists the series, closest first', async () => {
+  const r = await lookup({ find: ' hulk ' }, { metron: provider('metron', 3), comicvine: null, save: saved });
+  assertEquals(r.status === 'series' && r.series.map((s) => s.series), ['Hulk', 'The Incredible Hulk', 'She-Hulk']);
+  const fallback = await lookup({ find: 'hulk' }, { metron: provider('metron', 0), comicvine: provider('comicvine', 1), save: saved });
+  assertEquals(fallback.status === 'series' && fallback.source, 'comicvine');
+  assertEquals((await lookup({ find: 'hulk' }, { metron: provider('metron', 0), comicvine: null, save: saved })).status, 'none');
+  assertEquals((await lookup({ find: ' ' }, { metron: provider('metron', 1), comicvine: null, save: saved })).status, 'error');
+});
+
+Deno.test('lookup: the issues of a series come a page at a time', async () => {
+  const deps = { metron: provider('metron', 3), comicvine: null, save: saved };
+  const first = await lookup({ browse: { source: 'metron', id: 5 } }, deps);
+  assertEquals(first.status === 'issues' && [first.issues.length, first.next], [1, 2]);
+  const last = await lookup({ browse: { source: 'metron', id: 5, page: 2 } }, deps);
+  assertEquals(last.status === 'issues' && last.next, null);
+  assertEquals((await lookup({ browse: { source: 'comicvine', id: 5 } }, deps)).status, 'error');
+});
+
+Deno.test('Metron: series and their issues', async () => {
+  const { fetcher, asked } = fakeFetcher({
+    'series/': { count: 1, next: null, results: [{ id: 5, series: 'Hulk (1999)', year_began: 1999, year_end: 2000, issue_count: 11, volume: 1, publisher: { id: 1, name: 'Marvel' } }] },
+    'series/5/issue_list/': { count: 150, next: 'https://metron.cloud/api/series/5/issue_list/?page=2', results: [listItem(1, 1999)] },
+  });
+  const metron = metronProvider(fetcher, 'u', 'p');
+  assertEquals((await metron.findSeries('hulk')).series, [{ source: 'metron', id: 5, series: 'Hulk', startYear: 1999, endYear: 2000, publisher: 'Marvel', issues: 11 }]);
+  assertEquals(asked[0].url.searchParams.get('name'), 'hulk');
+  const issues = await metron.seriesIssues(5, 1);
+  assertEquals([issues.total, issues.next, issues.candidates[0].number], [150, 2, '181']);
 });
 
 Deno.test('lookup: a rate limit tells the app when to retry', async () => {

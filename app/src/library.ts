@@ -1,7 +1,7 @@
 // Loading and saving the owner's collection for the core screens. Runs on the phone under
 // row-level security, so every query only ever sees the signed-in user's rows.
 
-import { listBoxes } from './collection';
+import { listBoxes, paidError } from './collection';
 import type { SavedIssue } from './lookup';
 import {
   detailsWithRun,
@@ -26,13 +26,16 @@ import {
   type Series,
 } from './model';
 import { supabase } from './supabase';
-import { metWants, type Want } from './tally';
+import { metWants, type Want, type WantRow } from './tally';
 
 const COPY_COLUMNS =
   'id, issue_id, box_id, photo_path, photo_source, condition, estimated_value, year_source, year_guess, needs_review, ' +
   'found_in_database, notes, added_at, manual_details, ' +
   'issue:issues (id, series_id, issue_number, cover_date, year, variant, printing, genres, characters, cover_image_url, ' +
-  'cover_path, variant_art_missing, series:series (id, title, run, publisher, start_year, end_year, total_issues))';
+  'cover_path, variant_art_missing, upc, series:series (id, title, run, publisher, start_year, end_year, total_issues))';
+
+/** False once we learn the price_paid column isn't there (its migration hasn't been run). */
+let hasPaid = true;
 
 export interface Library {
   comics: Comic[];
@@ -50,11 +53,17 @@ export interface Library {
 export async function loadLibrary(): Promise<Library> {
   const rows: CopyRow[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase!
-      .from('copies')
-      .select(COPY_COLUMNS)
-      .order('id')
-      .range(from, from + 999);
+    const page = () =>
+      supabase!
+        .from('copies')
+        .select(hasPaid ? `price_paid, ${COPY_COLUMNS}` : COPY_COLUMNS)
+        .order('id')
+        .range(from, from + 999);
+    let { data, error } = await page();
+    if (error && hasPaid && /price_paid/.test(error.message)) {
+      hasPaid = false;
+      ({ data, error } = await page());
+    }
     if (error) throw new Error(`Could not load your comics: ${error.message}`);
     rows.push(...((data ?? []) as unknown as CopyRow[]));
     if (!data || data.length < 1000) break;
@@ -258,6 +267,7 @@ export async function saveComic({ comic, fields, issue, yearChecked, boxId }: Sa
     needs_review: false,
   };
   if (boxId) row.box_id = boxId;
+  if (fields.paid.trim() !== (before?.paid ?? '')) row.price_paid = parseValue(fields.paid);
   if (!row.issue_id && !row.manual_details) throw new Error('Type at least a series or an issue number.');
   if (!before || before.condition !== fields.condition.trim()) row.condition_source = row.condition ? 'owner' : null;
   if (!before || before.value !== fields.value.trim()) {
@@ -270,7 +280,7 @@ export async function saveComic({ comic, fields, issue, yearChecked, boxId }: Sa
   let id = comic?.id;
   if (id) {
     const { error } = await supabase!.from('copies').update(row).eq('id', id);
-    if (error) throw new Error(`Could not save the comic: ${error.message}`);
+    if (error) throw new Error(paidError(error.message) ?? `Could not save the comic: ${error.message}`);
   } else {
     const inbox = boxId ? null : (await listBoxes())[0];
     const { data, error } = await supabase!
@@ -278,7 +288,7 @@ export async function saveComic({ comic, fields, issue, yearChecked, boxId }: Sa
       .insert({ box_id: inbox?.id ?? null, ...row })
       .select('id')
       .single();
-    if (error || !data) throw new Error(`Could not save the comic: ${error?.message}`);
+    if (error || !data) throw new Error(paidError(error?.message) ?? `Could not save the comic: ${error?.message}`);
     id = data.id as number;
   }
   if (issue) {
@@ -447,6 +457,17 @@ export async function addWants(rows: Array<Record<string, unknown>>) {
   if (error) throw new Error(wantError(error.message));
 }
 
+/** Takes a comic off the Wanted list by what it is, when its row id isn't known. */
+export async function removeWantRow(row: WantRow) {
+  const { error } = await supabase!
+    .from('wanted_comics')
+    .delete()
+    .eq('series_key', row.series_key)
+    .eq('issue', row.issue)
+    .eq('variant', row.variant);
+  if (error) throw new Error(wantError(error.message));
+}
+
 export async function removeWant(id: number) {
   const { error } = await supabase!.from('wanted_comics').delete().eq('id', id);
   if (error) throw new Error(wantError(error.message));
@@ -561,6 +582,13 @@ export async function savedIssue(seriesId: number, issue: string): Promise<Saved
   if (error || !data?.length) return null;
   const rows = data as unknown as SavedIssue[];
   return rows.find((r) => !r.variant) ?? rows[0];
+}
+
+/** Which series this is in Metron, or else in Comic Vine. */
+export async function databaseSeries(seriesId: number): Promise<{ source: 'metron' | 'comicvine'; id: number } | null> {
+  const { data } = await supabase!.from('series').select('metron_id, comicvine_id').eq('id', seriesId).maybeSingle();
+  if (data?.metron_id) return { source: 'metron', id: data.metron_id as number };
+  return data?.comicvine_id ? { source: 'comicvine', id: data.comicvine_id as number } : null;
 }
 
 /** A cover to show for a saved issue: Inkbin's stored copy (signed), else the database's link. */

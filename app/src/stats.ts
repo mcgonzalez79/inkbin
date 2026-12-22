@@ -1,6 +1,7 @@
 // Milestone 8: the stats page (#/stats), the wanted list (#/wanted), the duplicates report
 // (#/duplicates) and the Enter values sheet. No AI: values are the ones the owner types in.
 
+import { zoomable } from './cover-view';
 import { comicTitle, openSheet, thumb } from './comic';
 import { h } from './dom';
 import { addWants, removeWant, signComics, updateCopies, type Library } from './library';
@@ -356,7 +357,7 @@ export async function duplicatesPage(lib: Library, hooks: StatsHooks): Promise<A
         return h(
           'div',
           { class: 'item dupe' },
-          thumb(d.comics[0]),
+          zoomable(thumb(d.comics[0]), comicTitle(d.comics[0])),
           h(
             'div',
             {},
@@ -425,7 +426,7 @@ export async function enterValues({ series, all = false, changed }: ValueSheetOp
       return h(
         'div',
         { class: 'year-row value-row' },
-        thumb(c),
+        zoomable(thumb(c), comicTitle(c)),
         h('div', {}, h('strong', {}, `#${c.issue || '?'}`), meta ? h('div', { class: 'small muted' }, meta) : ''),
         input,
       );
@@ -466,7 +467,7 @@ export async function enterValues({ series, all = false, changed }: ValueSheetOp
       h(
         'p',
         { class: 'muted small' },
-        `${all ? plural(comics.length, 'comic') : `${plural(comics.length, 'comic')} without a value`}. Type what each is worth in dollars, from a price guide or recent sales. Leave a box empty to skip it.`,
+        `${all ? plural(comics.length, 'comic') : `${plural(comics.length, 'comic')} without a value`}. Type what each is worth in dollars, from a price guide or recent sales. It\u2019s fine to save with some or all of them blank.`,
       ),
       h('div', { class: 'year-rows' }, ...comics.map(row)),
       error,
@@ -495,8 +496,8 @@ export async function enterValues({ series, all = false, changed }: ValueSheetOp
 
   const done = () => {
     dialog.replaceChildren(
-      h('h2', {}, 'Values saved'),
-      h('p', {}, saved ? `${plural(saved, 'value')} saved in ${savedSeries} series.` : 'No values were changed.'),
+      h('h2', {}, saved ? 'Values saved' : 'All set'),
+      h('p', {}, saved ? `${plural(saved, 'value')} saved in ${savedSeries} series.` : 'Nothing changed. Blank values are fine, and you can add them any time.'),
       h('button', { class: 'btn btn--primary btn--block', type: 'button', onclick: close }, 'Close'),
     );
   };

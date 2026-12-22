@@ -1,7 +1,7 @@
 // The lookup itself: Metron first, then Comic Vine (when turned on).
 // Each source checks the cache before asking the service.
 
-import { coverName, normalizeUpc, readAddOn, toSearchQuery } from './query.ts';
+import { closestFirst, coverName, normalizeUpc, readAddOn, toSearchQuery } from './query.ts';
 import { CREDITS, ConfigError, DemoLimit, RateLimited } from './types.ts';
 import type { Candidate, IssueDetail, LookupRequest, LookupResponse, Provider, SavedIssue, Source } from './types.ts';
 
@@ -18,6 +18,8 @@ export function comicVineEnabled(flag: string | undefined, key: string | undefin
   return Boolean(key) && !/^(false|0|no|off)$/i.test(flag ?? '');
 }
 
+/** Most series returned for a name. */
+const MAX_SERIES = 300;
 /** Most choices returned at once; the owner narrows with run, year or publisher. */
 const MAX_CHOICES = 24;
 
@@ -58,17 +60,46 @@ export async function lookup(req: LookupRequest, deps: LookupDeps): Promise<Look
       };
     }
 
+    // A series name without a number.
+    if (req.find !== undefined) {
+      const name = req.find.replace(/\s+/g, ' ').trim();
+      if (!name) return { status: 'error', message: 'Enter a series.' };
+      for (const p of providers) {
+        const found = await p.findSeries(name);
+        if (!found.series.length) continue;
+        return { status: 'series', source: p.source, series: closestFirst(found.series, name).slice(0, MAX_SERIES), total: found.total, credit: CREDITS[p.source] };
+      }
+      return {
+        status: 'none',
+        searched: providers.map((p) => p.source),
+        message: `No series called ${name} in ${providers.map((p) => sourceName(p.source)).join(' or ')}.`,
+      };
+    }
+
+    // The issues of one series found that way.
+    if (req.browse) {
+      const { source, id } = req.browse;
+      const p = providers.find((x) => x.source === source);
+      if (!p) return { status: 'error', message: `${sourceName(source)} is turned off, so that series can't be loaded.` };
+      const page = Math.max(1, Math.floor(Number(req.browse.page) || 1));
+      const { candidates, total, next } = await p.seriesIssues(id, page);
+      return { status: 'issues', source, issues: candidates, total, next, credit: CREDITS[source] };
+    }
+
     // A typed search.
     const query = toSearchQuery(req);
     if (typeof query === 'string') return { status: 'error', message: query };
+    let partial = false;
     for (const p of providers) {
       const found = await p.search(query);
-      if (found.total > 0) return await answer(p, found.candidates, found.total, deps);
+      partial ||= !!found.partial;
+      if (found.total > 0) return await answer(p, closestFirst(found.candidates, query.series), found.total, deps, undefined, found.partial);
     }
     return {
       status: 'none',
       searched: providers.map((p) => p.source),
       message: `No match for ${query.series} #${query.issue} in ${providers.map((p) => sourceName(p.source)).join(' or ')}.`,
+      ...(partial ? { partial } : {}),
     };
   } catch (e) {
     if (e instanceof RateLimited) {
@@ -112,8 +143,8 @@ export function withAddOn(detail: IssueDetail, upc?: string): IssueDetail {
 }
 
 /** One result is a match and gets saved; several are choices for the owner to tap. */
-function answer(p: Provider, candidates: Candidate[], total: number, deps: LookupDeps, upc?: string) {
-  if (total === 1 && candidates.length === 1) return matched(p, candidates[0].id, deps, upc);
+function answer(p: Provider, candidates: Candidate[], total: number, deps: LookupDeps, upc?: string, partial?: boolean) {
+  if (total === 1 && !partial && candidates.length === 1) return matched(p, candidates[0].id, deps, upc);
   return Promise.resolve<LookupResponse>({
     status: 'choices',
     source: p.source,
@@ -121,5 +152,6 @@ function answer(p: Provider, candidates: Candidate[], total: number, deps: Looku
     total,
     credit: CREDITS[p.source],
     ...(upc ? { upc } : {}),
+    ...(partial ? { partial } : {}),
   });
 }

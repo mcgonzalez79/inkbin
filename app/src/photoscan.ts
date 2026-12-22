@@ -1,4 +1,4 @@
-// Barcode photo: one photo of 6 to 8 comics laid flat, barcodes showing. Every barcode
+// Barcode photo: one photo of up to 8 comics laid flat, barcodes showing. Every barcode
 // in it is read and queued, the same as in continuous scan. No AI is used.
 
 import { describeBarcode, parseComicBarcode, type ComicBarcode } from './barcode';
@@ -226,7 +226,7 @@ export async function photoScanScreen(root: HTMLElement, back: Back) {
       h(
         'div',
         { class: 'card' },
-        h('p', {}, 'Lay 6 to 8 comics flat with their barcodes showing, and take one photo from straight above.'),
+        h('p', {}, 'Lay up to 8 comics flat with their barcodes showing, and take one photo from straight above.'),
         picker.el,
         h(
           'div',

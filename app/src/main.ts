@@ -5,7 +5,7 @@ import '@fontsource/atkinson-hyperlegible/400.css';
 import '@fontsource/atkinson-hyperlegible/700.css';
 import './styles.css';
 
-import type { Session } from '@supabase/supabase-js';
+import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
 import { asset, h } from './dom';
 import { lookupScreen } from './lookup';
 import { photoScanScreen } from './photoscan';
@@ -13,8 +13,11 @@ import { onQueueChange, pendingCount, queueItems, queuePause, retryAll, startQue
 import { scanScreen } from './scan';
 import { collectionScreen, type HomeAction } from './home';
 import { money, plural } from './model';
-import { applyTheme, settingsPage, type Theme } from './settings';
-import { configProblem, supabase, supabaseUrl } from './supabase';
+import { applyTheme, settingsOpenedFrom, settingsPage, type Theme } from './settings';
+import type { Library } from './library';
+import { isShop, searchIcon, SHOP, shopScreen } from './shop';
+import { saveCollection, savedCollection, savedUser, startTrip, stopTrip } from './trip';
+import { configProblem, supabase, supabaseUrl, takeEndedMessage } from './supabase';
 
 const root = document.getElementById('app')!;
 
@@ -159,7 +162,7 @@ function addSheet(go: Record<'scan' | 'photo' | 'type' | 'hand', () => void>) {
   dialog.append(
     h('h2', { id: 'add-heading' }, 'Add comics'),
     option('Scan barcodes', 'Slide comics past the camera, one after another', go.scan),
-    option('Barcode photo', 'One photo of 6 to 8 comics laid flat', go.photo),
+    option('Barcode photo', 'One photo of up to 8 comics laid flat', go.photo),
     option('Comic lookup', 'Search by title and issue, then tap the cover', go.type),
     option('Add by hand', 'Type the details; the rest is filled in from the database', go.hand),
     h('button', { class: 'btn btn--block', type: 'button', onclick: close }, 'Cancel'),
@@ -172,10 +175,150 @@ function addSheet(go: Record<'scan' | 'photo' | 'type' | 'hand', () => void>) {
 }
 
 let current: ReturnType<typeof collectionScreen> | null = null;
+/** The account whose screens are showing. */
+let shownUser: string | null = null;
+
+/** The signed-in account is the demo one. */
+let demo = false;
+
+/** The top of every page: logo, value, count, and the Stats, Boxes and Settings buttons. */
+function appHeader(lib: Library | null): Array<Node | string> {
+  const total = (lib?.comics ?? []).reduce((s, c) => s + c.value, 0);
+  return [
+    demo ? h('div', { class: 'demo-banner' }, 'Demo account. Changes are reset.') : '',
+    h(
+      'header',
+      { class: 'header' },
+      // Two rows, each sharing out its own width: the logo and the sticker, then the count and the buttons.
+      h(
+        'div',
+        { class: 'header-top' },
+        h('a', { href: '#/', class: 'home-link', 'aria-label': 'Inkbin home' }, lockup('small')),
+        lib ? h('a', { class: 'sticker', href: '#/stats', 'aria-label': `${money(total)} estimated value. Open stats` }, money(total), h('small', {}, 'estimated value')) : '',
+      ),
+      h(
+        'div',
+        { class: 'header-bottom' },
+        h(
+          'p',
+          { class: 'count' },
+          !lib
+            ? ''
+            : lib.comics.length
+              ? `${plural(lib.comics.length, 'comic')} in ${lib.series.length} series`
+              : 'Your box is empty. Add your first comics.',
+        ),
+        h(
+          'div',
+          { class: 'header-links' },
+          h('a', { class: 'btn btn--small', href: '#/stats', ...current_('stats') }, 'Stats'),
+          h('a', { class: 'btn btn--small', href: '#/boxes', ...current_('boxes') }, 'Boxes'),
+          settingsButton(),
+        ),
+      ),
+    ),
+  ];
+}
+
+// ---------------------------------------------------------------- Shop mode (#/shop)
+
+let closeShop: (() => void) | null = null;
+
+/** Opens Shop mode. Its pages have their own addresses, so the phone's back gesture works in it. */
+function openShop(userId: string) {
+  current?.stop();
+  current = null;
+  closeShop?.();
+  clearTimeout(slowLoad);
+  shownUser = userId;
+  startQueue(userId);
+  startTrip(userId);
+  closeShop = shopScreen(root, {
+    userId,
+    header: appHeader,
+    exit: () => {
+      history.replaceState(null, '', `${location.pathname}${location.search}#/`);
+      leaveShop();
+    },
+  });
+}
+
+function leaveShop() {
+  closeShop?.();
+  closeShop = null;
+  void begin();
+}
+
+window.addEventListener('hashchange', () => {
+  if (closeShop && !isShop(location.hash)) {
+    if (location.hash === '#/settings') settingsOpenedFrom(SHOP);
+    leaveShop();
+  }
+  // Only from the collection's own pages: a scan in progress keeps the screen.
+  else if (!closeShop && isShop(location.hash) && current && shownUser) openShop(shownUser);
+});
+
+/**
+ * No signal when the app opens: signing in can't be checked and the collection can't load,
+ * but Shop mode works from the copy saved on this phone.
+ */
+function offlineScreen(userId: string, stillLoading = false) {
+  if (!stillLoading) {
+    current?.stop();
+    current = null;
+  }
+  shownUser = userId;
+  show(
+    h(
+      'main',
+      { class: 'signin' },
+      lockup('large'),
+      h(
+        'div',
+        { class: 'card' },
+        h('h2', {}, stillLoading ? 'Weak signal' : 'No signal'),
+        h('p', {}, `${stillLoading ? 'Your collection is taking a while to load.' : 'Your collection can\u2019t load right now.'} Check comics still works, from the copy saved on this phone.`),
+        h('div', { class: 'actions' }, shopButton(() => openShop(userId)), h('button', { class: 'btn btn--block', type: 'button', onclick: () => void begin() }, 'Try again')),
+      ),
+    ),
+  );
+}
+
+function shopButton(onclick?: () => void) {
+  return h(
+    'a',
+    {
+      class: 'btn btn--big btn--shop',
+      href: SHOP,
+      ...(onclick
+        ? {
+            onclick: (e: Event) => {
+              e.preventDefault();
+              history.pushState(null, '', SHOP);
+              onclick();
+            },
+          }
+        : {}),
+    },
+    searchIcon(),
+    'Check comics',
+  );
+}
+
+/** Runs out when the collection hasn't loaded after a while. */
+let slowLoad = 0;
 
 async function home(session: Session, next?: HomeAction) {
   startQueue(session.user.id);
+  startTrip(session.user.id);
+  if (isShop(location.hash)) return openShop(session.user.id);
+  shownUser = session.user.id;
   current?.stop();
+  // Shop Wi-Fi often connects and then hangs. The collection still shows if it does arrive.
+  clearTimeout(slowLoad);
+  if (savedUser() === session.user.id) {
+    slowLoad = window.setTimeout(() => !closeShop && shownUser === session.user.id && offlineScreen(session.user.id, true), 8000);
+  }
   // Screens hand back an action (review, goals) or nothing; a stray click event counts as nothing.
   const goHome = (action?: HomeAction) =>
     void home(session, action && typeof action === 'object' && ('review' in action || 'goals' in action) ? action : undefined);
@@ -185,6 +328,10 @@ async function home(session: Session, next?: HomeAction) {
     .eq('user_id', session.user.id)
     .maybeSingle();
 
+  // Shop mode was opened, or someone signed out, while this was loading.
+  if (closeShop || shownUser !== session.user.id) return;
+
+  demo = settings?.account_type === 'demo';
   let theme = (settings?.theme ?? 'device') as Theme;
   applyTheme(theme);
 
@@ -200,8 +347,8 @@ async function home(session: Session, next?: HomeAction) {
     if (n > failed.length) {
       parts.push(
         pause
-          ? `${plural(n - failed.length, 'barcode')} waiting. ${pause.reason} Carrying on in ${Math.max(1, Math.ceil((pause.until - Date.now()) / 1000))} s.`
-          : `${plural(n - failed.length, 'barcode')} still to look up. They finish in the background.`,
+          ? `${plural(n - failed.length, 'comic')} waiting. ${pause.reason} Carrying on in ${Math.max(1, Math.ceil((pause.until - Date.now()) / 1000))} s.`
+          : `${plural(n - failed.length, 'comic')} still to look up. They finish in the background.`,
       );
     }
     if (failed.length) {
@@ -209,7 +356,7 @@ async function home(session: Session, next?: HomeAction) {
         h(
           'span',
           { class: 'queue-failed' },
-          `${plural(failed.length, 'barcode')} couldn\u2019t be looked up${failed[0].message ? `: ${failed[0].message}` : '.'} `,
+          `${plural(failed.length, 'comic')} couldn\u2019t be looked up${failed[0].message ? `: ${failed[0].message}` : '.'} `,
           h('button', { class: 'btn btn--small', type: 'button', onclick: () => retryAll() }, 'Retry'),
         ),
       );
@@ -248,6 +395,16 @@ async function home(session: Session, next?: HomeAction) {
     userId: session.user.id,
     isDemo: settings?.account_type === 'demo',
     next,
+    loaded: (lib) => {
+      clearTimeout(slowLoad);
+      saveCollection(session.user.id, lib);
+    },
+    failed: () => {
+      clearTimeout(slowLoad);
+      const box = h('div', { class: 'actions' }, h('button', { class: 'btn btn--block', type: 'button', onclick: () => void begin() }, 'Try again'));
+      void savedCollection(session.user.id).then((s) => s && box.prepend(h('p', {}, 'Check comics still works, from the copy saved on this phone.'), shopButton()));
+      return box;
+    },
     settings: (lib, changed) =>
       settingsPage({
         lib,
@@ -261,38 +418,8 @@ async function home(session: Session, next?: HomeAction) {
         },
       }),
     top: (lib) => {
-      const total = lib.comics.reduce((s, c) => s + c.value, 0);
       return [
-        settings?.account_type === 'demo' ? h('div', { class: 'demo-banner' }, 'Demo account. Changes are reset.') : '',
-        h(
-          'header',
-          { class: 'header' },
-          // Two rows, each sharing out its own width: the logo and the sticker, then the count and the buttons.
-          h(
-            'div',
-            { class: 'header-top' },
-            h('a', { href: '#/', class: 'home-link', 'aria-label': 'Inkbin home' }, lockup('small')),
-            h('a', { class: 'sticker', href: '#/stats', 'aria-label': `${money(total)} estimated value. Open stats` }, money(total), h('small', {}, 'estimated value')),
-          ),
-          h(
-            'div',
-            { class: 'header-bottom' },
-            h(
-              'p',
-              { class: 'count' },
-              lib.comics.length
-                ? `${plural(lib.comics.length, 'comic')} in ${lib.series.length} series`
-                : 'Your box is empty. Add your first comics.',
-            ),
-            h(
-              'div',
-              { class: 'header-links' },
-              h('a', { class: 'btn btn--small', href: '#/stats', ...current_('stats') }, 'Stats'),
-              h('a', { class: 'btn btn--small', href: '#/boxes', ...current_('boxes') }, 'Boxes'),
-              settingsButton(),
-            ),
-          ),
-        ),
+        ...appHeader(lib),
         // Settings is about the account, and stats are a report: no Add comics there.
         ['#/settings', '#/stats', '#/wanted', '#/duplicates'].includes(location.hash)
           ? ''
@@ -300,19 +427,24 @@ async function home(session: Session, next?: HomeAction) {
               'div',
               { class: 'actions' },
               h(
-                'button',
-                {
-                  class: 'btn btn--primary btn--block btn--big',
-                  type: 'button',
-                  onclick: () =>
-                    addSheet({
-                      scan: () => leave(() => void scanScreen(root, goHome)),
-                      photo: () => leave(() => void photoScanScreen(root, goHome)),
-                      type: () => leave(() => lookupScreen(root, goHome)),
-                      hand: () => screen.addByHand(),
-                    }),
-                },
-                'Add comics',
+                'div',
+                { class: 'home-buttons' },
+                h(
+                  'button',
+                  {
+                    class: 'btn btn--primary btn--block btn--big',
+                    type: 'button',
+                    onclick: () =>
+                      addSheet({
+                        scan: () => leave(() => void scanScreen(root, goHome)),
+                        photo: () => leave(() => void photoScanScreen(root, goHome)),
+                        type: () => leave(() => lookupScreen(root, goHome)),
+                        hand: () => screen.addByHand(),
+                      }),
+                  },
+                  'Add comics',
+                ),
+                shopButton(),
               ),
               queueLine,
             ),
@@ -320,6 +452,22 @@ async function home(session: Session, next?: HomeAction) {
     },
   });
   current = screen;
+}
+
+/** How long to wait for the sign-in check before offering the saved collection. */
+const SIGN_IN_PATIENCE = 6000;
+
+/** Works out who is signed in and shows their home, Shop mode, or the sign-in page. */
+async function begin() {
+  const saved = savedUser();
+  const check = supabase!.auth.getSession();
+  const slow = new Promise<'slow'>((resolve) => setTimeout(() => resolve('slow'), SIGN_IN_PATIENCE));
+  const answer = saved ? await Promise.race([check, slow]) : await check;
+  if (answer !== 'slow' && answer.data.session) return home(answer.data.session);
+  // Not signed out, just out of reach: an expired sign-in can't be renewed without a signal.
+  const outOfReach = answer === 'slow' || (answer.error && isAuthRetryableFetchError(answer.error)) || !navigator.onLine;
+  if (saved && outOfReach) return isShop(location.hash) ? openShop(saved) : offlineScreen(saved);
+  signIn();
 }
 
 async function start() {
@@ -331,18 +479,25 @@ async function start() {
   }
   if (!supabase) return notConfigured();
 
-  const render = (session: Session | null) => (session ? home(session) : signIn());
-
-  const { data } = await supabase.auth.getSession();
-  await render(data.session);
+  await begin();
 
   supabase.auth.onAuthStateChange((event, session) => {
     if (event === 'SIGNED_OUT') {
       stopQueue();
+      closeShop?.();
+      closeShop = null;
+      stopTrip();
+      demo = false;
       current?.stop();
       current = null;
+      shownUser = null;
+      clearTimeout(slowLoad);
+      signIn(takeEndedMessage());
     }
-    if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') void render(session);
+    // Coming back to the app reports a sign-in too. For the same account that must not take
+    // the screen away from Shop mode or a scan; only the offline page has something new to show.
+    const waiting = !current && !closeShop && root.querySelector('.signin');
+    if (session && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && (session.user.id !== shownUser || waiting)) void home(session);
   });
 }
 

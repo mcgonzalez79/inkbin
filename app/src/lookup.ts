@@ -4,10 +4,11 @@
 
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { addCopy, listBoxes } from './collection';
+import { zoomable } from './cover-view';
 import { h } from './dom';
 import { addWants } from './library';
 import { wantRow } from './tally';
-import { supabase } from './supabase';
+import { renewSession, supabase } from './supabase';
 
 export type Source = 'metron' | 'comicvine';
 
@@ -27,6 +28,16 @@ export interface Candidate {
   number: string;
   coverDate: string | null;
   image: string | null;
+}
+/** One series a name search found. */
+export interface FoundSeries {
+  source: Source;
+  id: number;
+  series: string;
+  startYear: number | null;
+  endYear: number | null;
+  publisher: string | null;
+  issues: number | null;
 }
 export interface SavedIssue {
   id: number;
@@ -55,9 +66,9 @@ export interface SavedIssue {
 }
 export type LookupResponse =
   | { status: 'match'; source: Source; issue: SavedIssue; credit: Credit }
-  | { status: 'choices'; source: Source; choices: Candidate[]; total: number; credit: Credit; upc?: string }
+  | { status: 'choices'; source: Source; choices: Candidate[]; total: number; credit: Credit; upc?: string; /** Not every match could be checked. */ partial?: boolean }
   | { status: 'rate_limited'; retryAfter: number; message: string }
-  | { status: 'none' | 'demo_limit'; message: string }
+  | { status: 'none' | 'demo_limit'; message: string; partial?: boolean }
   /** transient: worth trying again later (network, overloaded server); otherwise it needs fixing first. */
   | { status: 'error'; message: string; transient?: boolean };
 
@@ -67,11 +78,22 @@ export type LookupRequest =
   | { upc: string }
   | { pick: { source: Source; id: number; upc?: string } };
 
+/** What a search for series, or for the issues of one, answers. */
+export type SeriesResponse =
+  | { status: 'series'; source: Source; series: FoundSeries[]; total: number; credit: Credit }
+  | { status: 'issues'; source: Source; issues: Candidate[]; total: number; next: number | null; credit: Credit }
+  | Extract<LookupResponse, { message: string }>;
+export type SeriesRequest =
+  /** A series name without a number: answers with the series that match. */
+  | { find: string }
+  /** The issues of one of those, a page at a time. */
+  | { browse: { source: Source; id: number; page?: number } };
+
 /** HTTP answers that mean "busy, try again shortly" rather than "this is broken". */
 const BUSY = new Set([429, 502, 503, 504, 546]);
 
 /** Calls the lookup edge function. Never throws: problems come back as status 'error'. */
-export async function runLookup(body: LookupRequest): Promise<LookupResponse> {
+export async function runLookup(body: LookupRequest, renewed = false): Promise<LookupResponse> {
   try {
     const { data, error } = await supabase!.functions.invoke<LookupResponse>('lookup', { body });
     if (!error && data) {
@@ -89,7 +111,10 @@ export async function runLookup(body: LookupRequest): Promise<LookupResponse> {
       }
       const payload = await res.json().catch(() => null);
       if (res.status === 401) {
-        return { status: 'error', message: payload?.message ?? 'Your sign-in has expired. Sign in again.' };
+        const session = renewed ? 'ended' : await renewSession();
+        if (session === 'renewed') return runLookup(body, true);
+        if (session === 'unreachable') return { status: 'error', transient: true, message: 'Could not check your sign-in. Try again in a moment.' };
+        return { status: 'error', message: 'Your sign-in has ended. Sign in again.' };
       }
       return { status: 'error', transient: res.status >= 500, message: payload?.message ?? `The lookup failed (HTTP ${res.status}).` };
     }
@@ -106,6 +131,9 @@ export async function runLookup(body: LookupRequest): Promise<LookupResponse> {
     return { status: 'error', transient: true, message: 'Could not reach the lookup. Check your connection.' };
   }
 }
+
+/** The same lookup, asked for series or a series' issues. */
+export const runSeriesLookup = (body: SeriesRequest) => runLookup(body as unknown as LookupRequest) as unknown as Promise<SeriesResponse>;
 
 const runLabel = (start: number | null, volume: number | null) =>
   start ? `(${start})` : volume ? `(Vol. ${volume})` : '';
@@ -146,7 +174,7 @@ function matchCard(r: Extract<LookupResponse, { status: 'match' }>) {
   return h(
     'article',
     { class: 'card match' },
-    cover(issue.cover_image_url, `Cover of ${title}`),
+    zoomable(cover(issue.cover_image_url, `Cover of ${title}`), title),
     h(
       'div',
       {},

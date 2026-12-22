@@ -41,12 +41,20 @@ export function toSearchQuery(req: LookupRequest): SearchQuery | string {
   const run = clean(req.run).replace(/^(vol\.?|v)\s*/i, '');
   if (/^\d{4}$/.test(run)) query.runYear = Number(run);
   else if (/^\d{1,2}$/.test(run)) query.runVolume = Number(run);
-  const year = clean(req.year);
-  if (/^\d{4}$/.test(year)) query.year = Number(year);
+  const years = /^(\d{4})(?:\s*[-\u2013]\s*(\d{4}))?$/.exec(clean(req.year));
+  if (years) {
+    const [from, to] = [Number(years[1]), Number(years[2] ?? years[1])].sort((a, b) => a - b);
+    query.year = from;
+    if (to > from) query.yearTo = to;
+  }
   const publisher = clean(req.publisher);
   if (publisher) query.publisher = publisher;
   return query;
 }
+
+/** Whether a cover year is one of the years asked for. Any year is, when none were. */
+export const inYears = (year: number | null, q: SearchQuery) =>
+  !q.year || (year !== null && year >= q.year && year <= (q.yearTo ?? q.year));
 
 /** Barcode digits only. A comic barcode is 12 digits, plus a 5-digit add-on when read. */
 export function normalizeUpc(raw: string | undefined): string | null {
@@ -70,6 +78,33 @@ export function readAddOn(upc: string): AddOn | null {
 
 /** "Cover B" for cover digit 2; the main cover (1, or 0) has no variant name. */
 export const coverName = (cover: number) => (cover > 1 && cover <= 26 ? `Cover ${String.fromCharCode(64 + cover)}` : null);
+
+/**
+ * Puts the closest series names first. "hulk": Hulk, then names that end with it (The Incredible Hulk),
+ * then longer names around it (Captain Universe / Hulk), then part-words (She-Hulk, Fall of the Hulks).
+ * Names that are equally close keep the order the database gave them.
+ */
+export function closestFirst<T extends { series: string }>(candidates: T[], series: string): T[] {
+  // Hyphens stay, so that She-Hulk isn't read as a Hulk title.
+  const plain = (s: string) =>
+    s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f'\u2019.]/g, '').replace(/[^a-z0-9-]+/g, ' ').trim().replace(/^the /, '');
+  const words = plain(series).split(/[ -]+/).filter(Boolean);
+  if (!words.length) return candidates;
+  const phrase = new RegExp(`(?<![a-z0-9-])${words.join('[ -]?')}(?![a-z0-9-])`);
+  const score = (name: string) => {
+    const title = plain(name);
+    const extra = title.split(/[ -]+/).filter(Boolean).length - words.length;
+    const at = phrase.exec(title);
+    if (!at) return 10_000 + extra;
+    if (at[0] === title) return 0;
+    // At the same length, "Incredible Hulk" is likelier than "Hulk 2099".
+    return Math.max(1, extra) * 2 + (at.index + at[0].length === title.length ? 0 : 1);
+  };
+  return candidates
+    .map((c) => ({ c, score: score(c.series) }))
+    .sort((a, b) => a.score - b.score)
+    .map(({ c }) => c);
+}
 
 /** Every word of the search appears in the title (ignoring case, punctuation and "the"). */
 export function titleMatches(title: string, series: string): boolean {

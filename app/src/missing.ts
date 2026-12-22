@@ -2,6 +2,7 @@
 // look it up, see what it is, then "I have this" or put it on the Wanted list.
 
 import { choiceButton, editComic, nameList, openSheet, sheetHead, type ComicContext } from './comic';
+import { zoomable } from './cover-view';
 import { h } from './dom';
 import { addWants, issueCover, removeWant, savedIssue } from './library';
 import { runLookup, type Credit, type LookupRequest, type SavedIssue } from './lookup';
@@ -127,7 +128,7 @@ export async function showMissing(m: MissingComic, hooks: MissingHooks) {
       h(
         'div',
         { class: 'card-top' },
-        art ? h('img', { class: 'cover', src: art, alt: '', referrerpolicy: 'no-referrer' }) : h('div', { class: 'cover cover--none' }, 'No cover'),
+        art ? zoomable(h('img', { class: 'cover', src: art, alt: '', referrerpolicy: 'no-referrer' }), title) : h('div', { class: 'cover cover--none' }, 'No cover'),
         h('div', {}, h('h2', {}, title), wantLine),
       ),
       h('div', { class: 'vrows' }, ...rows.map(([k, v]) => h('div', { class: 'vrow' }, h('span', {}, k), h('span', {}, v)))),
