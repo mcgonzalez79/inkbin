@@ -18,6 +18,8 @@ export function comicVineEnabled(flag: string | undefined, key: string | undefin
   return Boolean(key) && !/^(false|0|no|off)$/i.test(flag ?? '');
 }
 
+/** Most series returned for a name. */
+const MAX_SERIES = 60;
 /** Most choices returned at once; the owner narrows with run, year or publisher. */
 const MAX_CHOICES = 24;
 
@@ -56,6 +58,32 @@ export async function lookup(req: LookupRequest, deps: LookupDeps): Promise<Look
         searched: byUpc.map((p) => p.source),
         message: 'No comic with that barcode was found. Try the series and issue number instead.',
       };
+    }
+
+    // A series name without a number.
+    if (req.find !== undefined) {
+      const name = req.find.replace(/\s+/g, ' ').trim();
+      if (!name) return { status: 'error', message: 'Enter a series.' };
+      for (const p of providers) {
+        const found = await p.findSeries(name);
+        if (!found.series.length) continue;
+        return { status: 'series', source: p.source, series: closestFirst(found.series, name).slice(0, MAX_SERIES), total: found.total, credit: CREDITS[p.source] };
+      }
+      return {
+        status: 'none',
+        searched: providers.map((p) => p.source),
+        message: `No series called ${name} in ${providers.map((p) => sourceName(p.source)).join(' or ')}.`,
+      };
+    }
+
+    // The issues of one series found that way.
+    if (req.browse) {
+      const { source, id } = req.browse;
+      const p = providers.find((x) => x.source === source);
+      if (!p) return { status: 'error', message: `${sourceName(source)} is turned off, so that series can't be loaded.` };
+      const page = Math.max(1, Math.floor(Number(req.browse.page) || 1));
+      const { candidates, total, next } = await p.seriesIssues(id, page);
+      return { status: 'issues', source, issues: candidates, total, next, credit: CREDITS[source] };
     }
 
     // A typed search.

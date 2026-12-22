@@ -15,6 +15,10 @@ export interface LookupRequest {
   q?: string;
   /** Barcode digits: the 12-digit UPC, optionally followed by the 5-digit add-on. */
   upc?: string;
+  /** A series name on its own: answers with the series that match. */
+  find?: string;
+  /** One of those series: answers with its issues, a page at a time from 1. */
+  browse?: { source: Source; id: number; page?: number };
   /** A choice the owner tapped from an earlier "choices" answer. */
   pick?: { source: Source; id: number; upc?: string };
 }
@@ -45,6 +49,17 @@ export interface Candidate {
   image: string | null;
   /** Link to the issue's page on the source site, when known. */
   url: string | null;
+}
+
+/** One series a name search found. */
+export interface FoundSeries {
+  source: Source;
+  id: number;
+  series: string;
+  startYear: number | null;
+  endYear: number | null;
+  publisher: string | null;
+  issues: number | null;
 }
 
 export interface Creator {
@@ -132,6 +147,8 @@ export interface Credit {
 export type LookupResponse =
   | { status: 'match'; source: Source; issue: SavedIssue; credit: Credit }
   | { status: 'choices'; source: Source; choices: Candidate[]; total: number; credit: Credit; /** Send back with the pick. */ upc?: string; /** Not every match could be checked, so some may be missing. */ partial?: boolean }
+  | { status: 'series'; source: Source; series: FoundSeries[]; total: number; credit: Credit }
+  | { status: 'issues'; source: Source; issues: Candidate[]; total: number; /** The next page to ask for, or null at the end. */ next: number | null; credit: Credit }
   | { status: 'none'; searched: Source[]; message: string; partial?: boolean }
   | { status: 'rate_limited'; source: Source; retryAfter: number; message: string }
   | { status: 'demo_limit'; message: string }
@@ -182,6 +199,8 @@ export interface RateLimit {
 export interface Provider {
   source: Source;
   search(q: SearchQuery): Promise<{ candidates: Candidate[]; total: number; partial?: boolean }>;
+  findSeries(name: string): Promise<{ series: FoundSeries[]; total: number }>;
+  seriesIssues(id: number, page: number): Promise<{ candidates: Candidate[]; total: number; next: number | null }>;
   searchUpc?(upc: string): Promise<{ candidates: Candidate[]; total: number }>;
   getIssue(id: number, upc?: string): Promise<IssueDetail>;
 }

@@ -363,7 +363,7 @@ works, and a price typed there is kept in the comic's notes instead.
 "should I buy this?" without adding anything:
 
 - **Scan a comic** (by its barcode) turns the camera on. It never opens by itself, and **Done** turns it off.
-- **Type it in**: type the series and the number together, then tap one of your series or look it up. Many matches can be narrowed by number, years on the cover and publisher.
+- **Type it in**: type the series and the number together, then tap one of your series or look it up. Without a number, the search lists the series with that name, and tapping one shows its issues. Many matches can be narrowed by number, years on the cover and publisher.
 - The answer: green *You want this* (on the wanted list, or a gap in a full run),
   yellow *You already have it* (which box, condition, value) or gray *Not in your collection*.
 - **Shopping list**: everything wanted, by publisher, series and number.

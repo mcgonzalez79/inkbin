@@ -5,7 +5,7 @@
 
 import { inYears, titleMatches } from './query.ts';
 import { RateLimited } from './types.ts';
-import type { Candidate, Fetcher, IssueDetail, Provider, RateLimit, SearchQuery, SeriesDetail } from './types.ts';
+import type { Candidate, Fetcher, FoundSeries, IssueDetail, Provider, RateLimit, SearchQuery, SeriesDetail } from './types.ts';
 
 const API = 'https://comicvine.gamespot.com/api/';
 export const COMICVINE_LIMITS: RateLimit[] = [
@@ -105,19 +105,68 @@ export function comicVineProvider(fetcher: Fetcher, apiKey: string): Provider {
     };
   };
 
+  /** Runs whose title has every word typed. Results come back by relevance. */
+  const findVolumes = async (name: string) => {
+    const { results } = await get<CvVolume[]>(
+      'search',
+      'search/',
+      { resources: 'volume', query: name, field_list: 'id,name,start_year,publisher,count_of_issues', limit: 50 },
+      7,
+    );
+    return results.filter((v) => titleMatches(v.name, name));
+  };
+
+  const toCandidate = (i: CvIssue, v?: CvVolume): Candidate => ({
+    source: 'comicvine',
+    id: i.id,
+    series: i.volume.name,
+    startYear: year(v?.start_year),
+    volume: null,
+    publisher: v?.publisher?.name ?? null,
+    number: i.issue_number,
+    coverDate: i.cover_date,
+    image: i.image?.medium_url || image(i.image),
+    url: i.site_detail_url ?? null,
+  });
+
   return {
     source: 'comicvine',
 
-    async search(q: SearchQuery) {
-      // 1. Find runs whose title has every word typed. Results come back by relevance.
-      const { results: found } = await get<CvVolume[]>(
-        'search',
-        'search/',
-        { resources: 'volume', query: q.series, field_list: 'id,name,start_year,publisher,count_of_issues', limit: 50 },
+    async findSeries(name: string) {
+      const series = (await findVolumes(name)).map(
+        (v): FoundSeries => ({
+          source: 'comicvine',
+          id: v.id,
+          series: v.name,
+          startYear: year(v.start_year),
+          endYear: null,
+          publisher: v.publisher?.name ?? null,
+          issues: v.count_of_issues ?? null,
+        }),
+      );
+      return { series, total: series.length };
+    },
+
+    async seriesIssues(id: number, page: number) {
+      const size = 100;
+      const { results, number_of_total_results: total = results.length } = await get<CvIssue[]>(
+        'issues',
+        'issues/',
+        {
+          filter: `volume:${id}`,
+          field_list: 'id,volume,issue_number,name,image,cover_date,site_detail_url',
+          sort: 'cover_date:asc',
+          limit: size,
+          offset: (page - 1) * size,
+        },
         7,
       );
-      const volumes = found
-        .filter((v) => titleMatches(v.name, q.series))
+      return { candidates: results.map((i) => toCandidate(i)), total, next: results.length && page * size < total ? page + 1 : null };
+    },
+
+    async search(q: SearchQuery) {
+      // 1. Find the runs.
+      const volumes = (await findVolumes(q.series))
         .filter((v) => !q.runYear || year(v.start_year) === q.runYear)
         .filter((v) => !q.publisher || titleMatches(v.publisher?.name ?? '', q.publisher))
         .slice(0, 25);
@@ -140,21 +189,7 @@ export function comicVineProvider(fetcher: Fetcher, apiKey: string): Provider {
       const candidates: Candidate[] = issues
         .filter((i) => inYears(year(i.cover_date), q))
         .sort((a, b) => (rank.get(a.volume.id) ?? 99) - (rank.get(b.volume.id) ?? 99))
-        .map((i) => {
-          const v = byId.get(i.volume.id);
-          return {
-            source: 'comicvine',
-            id: i.id,
-            series: i.volume.name,
-            startYear: year(v?.start_year),
-            volume: null,
-            publisher: v?.publisher?.name ?? null,
-            number: i.issue_number,
-            coverDate: i.cover_date,
-            image: i.image?.medium_url || image(i.image),
-            url: i.site_detail_url ?? null,
-          };
-        });
+        .map((i) => toCandidate(i, byId.get(i.volume.id)));
       return { candidates, total: candidates.length };
     },
 

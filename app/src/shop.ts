@@ -11,7 +11,7 @@ import { choiceButton, nameList, openSheet, sheetHead } from './comic';
 import { warmUpDecoder } from './decoder';
 import { h } from './dom';
 import { issueCover, loadLibrary, removeWantRow, savedIssue, signComics, thumbUrl, type Library } from './library';
-import { runLookup, type LookupRequest, type LookupResponse, type SavedIssue } from './lookup';
+import { runLookup, runSeriesLookup, type Candidate, type Credit, type FoundSeries, type LookupRequest, type LookupResponse, type SavedIssue, type SeriesRequest, type SeriesResponse } from './lookup';
 import { creatorLines, sameRun } from './missinginfo';
 import { boxIdOf, norm, plural, type Comic } from './model';
 import { dequeue, enqueue, isPending, onQueueChange, queueItems, retryAll } from './queue';
@@ -41,6 +41,7 @@ import {
   subjectName,
   subjectOfIssue,
   tripTotals,
+  filingName,
   verdictLines,
   type Bought,
   type PickSeries,
@@ -84,13 +85,17 @@ const isWant = (w: Want, r: WantRow) => w.seriesKey === r.series_key && w.issue 
 
 const newId = () => `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
-async function lookUp(req: LookupRequest): Promise<LookupResponse> {
-  if (!navigator.onLine) return { status: 'error', transient: true, message: NO_SIGNAL };
+const lookUp = (req: LookupRequest) => patiently(() => runLookup(req));
+const lookUpSeries = (req: SeriesRequest) => patiently(() => runSeriesLookup(req));
+
+async function patiently<T>(ask: () => Promise<T>) {
+  const none = { status: 'error', transient: true, message: NO_SIGNAL } as const;
+  if (!navigator.onLine) return none;
   let timer = 0;
-  const slow = new Promise<LookupResponse>((resolve) => {
-    timer = window.setTimeout(() => resolve({ status: 'error', transient: true, message: NO_SIGNAL }), PATIENCE);
+  const slow = new Promise<typeof none>((resolve) => {
+    timer = window.setTimeout(() => resolve(none), PATIENCE);
   });
-  const r = await Promise.race([runLookup(req), slow]);
+  const r = await Promise.race([ask(), slow]);
   clearTimeout(timer);
   return r;
 }
@@ -230,6 +235,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
 
   const typeIt = () => {
     typed = blank();
+    found = null;
+    issues = null;
     allOpen = false;
     open('type');
   };
@@ -855,6 +862,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       out.push(
         button('Pick the series', () => {
           const b = parseComicBarcode(item.digits.slice(0, 12), item.digits.slice(12) || null);
+          found = null;
+          issues = null;
           typed = { ...blank(), number: b?.issue ? String(b.issue) : '', digits: item.digits };
           open('type');
         }),
@@ -1104,6 +1113,81 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
   const blank = (): Typed => ({ query: '', series: null, number: '', letters: false, digits: '' });
   let typed = blank();
 
+  /** What a search by series name alone found. */
+  interface Found {
+    query: string;
+    /** Being asked, or why there's nothing. */
+    busy: boolean;
+    message: string;
+    series: FoundSeries[];
+    total: number;
+    credit: Credit | null;
+    shown: number;
+  }
+  /** The issues of the series picked from it. */
+  interface Issues {
+    of: FoundSeries;
+    busy: boolean;
+    message: string;
+    list: Candidate[];
+    total: number;
+    next: number | null;
+    credit: Credit | null;
+    shown: number;
+  }
+  let found: Found | null = null;
+  let issues: Issues | null = null;
+  /** Redraws the list under the boxes, while that page is open. */
+  let fillTyped: (() => void) | null = null;
+  /** Series shown at first, and added by each Show more; and covers of issues. */
+  const SERIES = 10;
+  const COVERS = 24;
+
+  const problem = (r: SeriesResponse) =>
+    r.status === 'error' && r.transient ? (navigator.onLine && r.message !== NO_SIGNAL ? r.message : 'No signal. Searching for a series needs one.') : 'message' in r ? r.message : 'Something went wrong.';
+
+  async function findSeries(query: string) {
+    const f: Found = { query, busy: true, message: '', series: [], total: 0, credit: null, shown: SERIES };
+    found = f;
+    issues = null;
+    fillTyped?.();
+    const r = await lookUpSeries({ find: query });
+    f.busy = false;
+    if (r.status === 'series') {
+      f.series = r.series;
+      f.total = r.total;
+      f.credit = r.credit;
+    } else f.message = problem(r);
+    if (found === f && !closed) fillTyped?.();
+  }
+
+  async function loadIssues(i: Issues) {
+    i.busy = true;
+    i.message = '';
+    fillTyped?.();
+    const r = await lookUpSeries({ browse: { source: i.of.source, id: i.of.id, page: i.next ?? 1 } });
+    i.busy = false;
+    if (r.status === 'issues') {
+      i.list.push(...r.issues);
+      i.total = r.total;
+      i.next = r.next;
+      i.credit = r.credit;
+    } else i.message = problem(r);
+    if (issues === i && !closed) fillTyped?.();
+  }
+
+  /** The verdict for an issue tapped among a series' covers. */
+  function checkIssue(s: PickSeries, c: Candidate) {
+    const subject: Subject = { seriesKey: s.key || null, seriesId: s.seriesId, title: s.title, run: s.run, publisher: s.publisher, issue: c.number, variant: '' };
+    const { digits } = typed;
+    typed.digits = '';
+    const item = remember({ id: newId(), at: Date.now(), digits, state: 'known', subject, cover: c.image });
+    const ask = verdictOf(item)?.kind !== 'have';
+    if (ask && !s.key) item.state = 'checking';
+    showCard(item, !undecided(item));
+    if (ask) void identify(item, { pick: { source: c.source, id: c.id, ...(digits ? { upc: digits } : {}) } });
+  }
+
   const checkTyped = (s: PickSeries) => {
     const issue = typed.number.trim().replace(/^#\s*/, '');
     const subject: Subject = { seriesKey: s.key || null, seriesId: s.seriesId, title: s.title, run: s.run, publisher: s.publisher, issue, variant: '' };
@@ -1146,9 +1230,18 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       number.focus();
     });
     const missing = h('p', { class: 'error', role: 'alert', hidden: '' }, 'Type the issue number too.');
+    const optional = h('small', {}, 'optional');
     /** Checks the comic, or asks for the number first. */
     const check = (s: PickSeries) => {
-      if (typed.number.trim().replace(/^#\s*/, '')) return checkTyped(s);
+      const issue = typed.number.trim().replace(/^#\s*/, '');
+      // Already among the covers below: that one, without another search.
+      const shown = issue ? issues?.list.filter((c) => sameIssue(c.number, issue)) : [];
+      if (shown?.length === 1) {
+        checkIssue(s, shown[0]);
+        typed.number = '';
+        return drawType();
+      }
+      if (issue) return checkTyped(s);
       missing.hidden = false;
       number.focus();
     };
@@ -1164,16 +1257,117 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     };
     const row = (s: PickSeries, sub: string) =>
       h('button', { class: 'sheet-option', type: 'button', onclick: () => choose(s) }, h('strong', {}, s.name), h('span', { class: 'muted' }, sub));
+    /** A search by name alone lists the series; with a number it goes straight to the comic. */
+    const search = (q: string) => {
+      if (typed.number.trim().replace(/^#\s*/, '')) return check(other(q));
+      input.blur();
+      void findSeries(q);
+    };
+    const credit = (c: Credit | null) =>
+      c ? h('p', { class: 'credit' }, 'Data from ', h('a', { href: c.url, target: '_blank', rel: 'noopener' }, c.name), c.license ? `, ${c.license}` : '', '.') : '';
+    const more = (showing: number, total: number, action: () => void) =>
+      total > showing
+        ? h('div', { class: 'choices-more' }, h('p', { class: 'muted small' }, `Showing ${showing} of ${total}.`), h('button', { class: 'btn btn--small', type: 'button', onclick: action }, 'Show more'))
+        : '';
+    const years = (s: FoundSeries) => (s.startYear ? (s.endYear && s.endYear !== s.startYear ? `${s.startYear}\u2013${s.endYear}` : String(s.startYear)) : '');
+
+    /** The series a name search found. */
+    const foundList = (f: Found): Array<Node | string> => {
+      const pick = (s: FoundSeries) => {
+        const run = s.startYear ? String(s.startYear) : '';
+        // One of yours, under the name the database gives it.
+        const mine = list.find((m) => filingName(m.title) === filingName(s.series) && run && m.run.startsWith(run));
+        typed.series = mine ?? { ...other(s.series), name: `${s.series}${run ? ` (${run})` : ''}`, run, publisher: s.publisher ?? '' };
+        input.value = typed.series.name;
+        issues = { of: s, busy: true, message: '', list: [], total: 0, next: null, credit: null, shown: COVERS };
+        pane.scrollTop = 0;
+        void loadIssues(issues);
+      };
+      return [
+        h('button', { class: 'linkish shop-results', type: 'button', onclick: () => ((found = null), fill()) }, '\u2190 Back'),
+        h('h3', { class: 'shop-publisher shop-found' }, `Series named \u201c${f.query}\u201d`),
+        f.busy ? h('p', { class: 'muted' }, 'Looking\u2026') : '',
+        f.message ? h('p', { class: 'error' }, f.message) : '',
+        h(
+          'div',
+          { class: 'shop-series' },
+          ...f.series
+            .slice(0, f.shown)
+            .map((s) =>
+              h(
+                'button',
+                { class: 'sheet-option', type: 'button', onclick: () => pick(s) },
+                h('strong', {}, `${s.series}${s.startYear ? ` (${s.startYear})` : ''}`),
+                h('span', { class: 'muted' }, [s.publisher, years(s), s.issues ? plural(s.issues, 'issue') : ''].filter(Boolean).join(' \u00b7 ')),
+              ),
+            ),
+        ),
+        f.shown < f.series.length
+          ? more(f.shown, f.total, () => {
+              f.shown += SERIES;
+              fill();
+            })
+          : f.total > f.series.length
+            ? h('p', { class: 'muted small' }, `Showing the closest ${f.series.length} of ${f.total}. Type more of the name to find the rest.`)
+            : '',
+        credit(f.credit),
+      ];
+    };
+
+    /** The covers of the series picked there. */
+    const issueList = (s: PickSeries, i: Issues): Array<Node | string> => [
+      h(
+        'div',
+        { class: 'choices shop-issues' },
+        ...i.list.slice(0, i.shown).map((c) => choiceButton(c.image, `#${c.number}`, c.coverDate ?? '', () => checkIssue(s, c))),
+      ),
+      i.busy ? h('p', { class: 'muted' }, 'Getting its issues\u2026') : '',
+      i.message ? h('p', { class: 'error' }, i.message, ' ', h('button', { class: 'linkish', type: 'button', onclick: () => void loadIssues(i) }, 'Try again')) : '',
+      !i.busy && !i.message && !i.list.length ? h('p', { class: 'muted' }, 'The database lists no issues for it.') : '',
+      i.busy || i.message
+        ? ''
+        : more(Math.min(i.shown, i.list.length), i.total, () => {
+            i.shown += COVERS;
+            if (i.shown > i.list.length && i.next) void loadIssues(i);
+            else fill();
+          }),
+      credit(i.credit),
+    ];
+
     const other = (q: string): PickSeries => ({ key: '', name: q, title: q, run: '', publisher: '', seriesId: null, owned: 0, wanted: 0 });
     const fill = () => {
       const s = typed.series;
+      // One of your series, without its covers to pick from, needs the number.
+      optional.hidden = !!s && !issues;
       if (s) {
         const go = h('button', { class: 'btn btn--primary btn--big btn--block', type: 'button', onclick: () => check(s) }, 'Check it');
         // The name again, because a long one doesn't fit the box.
         results.replaceChildren(h('p', { class: 'shop-title' }, s.name), h('p', { class: 'muted' }, [s.publisher, s.owned ? `${s.owned} owned` : '', s.wanted ? `${s.wanted} wanted` : ''].filter(Boolean).join(' \u00b7 ')), go);
+        if (issues) {
+          // Reached from a name search: its covers, and the way back.
+          const back = h(
+            'button',
+            {
+              class: 'linkish shop-results',
+              type: 'button',
+              onclick: () => {
+                fresh();
+                typed.series = null;
+                issues = null;
+                input.value = typed.query;
+                fill();
+              },
+            },
+            '\u2190 Search results',
+          );
+          if (!typed.number.trim()) go.remove();
+          results.prepend(back);
+          results.append(...issueList(s, issues));
+        }
         return;
       }
       typed.query = input.value;
+      if (found && !typed.number.trim()) return results.replaceChildren(...foundList(found));
       const hits = searchSeries(list, input.value);
       const q = input.value.trim();
       const issue = typed.number.trim().replace(/^#\s*/, '');
@@ -1204,7 +1398,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
         hits.length ? yours : h('p', { class: 'muted' }, 'None of yours match.'),
         h('h3', { class: 'shop-publisher shop-other' }, 'Not in your collection'),
         h('p', { class: 'muted' }, 'Look up any comic, even from a series you don\u2019t own. Needs a signal.'),
-        h('button', { class: 'btn btn--block shop-find', type: 'button', onclick: () => check(other(q)) }, searchIcon(), h('span', {}, `Look up \u201c${q}\u201d${issue ? ` #${issue}` : ''}`)),
+        h('button', { class: 'btn btn--block shop-find', type: 'button', onclick: () => search(q) }, searchIcon(), h('span', {}, `Look up \u201c${q}\u201d${issue ? ` #${issue}` : ''}`)),
       );
     };
     // Typing the next comic puts the last answer away.
@@ -1215,6 +1409,8 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
     input.addEventListener('input', () => {
       fresh();
       typed.series = null;
+      found = null;
+      issues = null;
       fill();
     });
     number.addEventListener('input', () => {
@@ -1229,10 +1425,11 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
       e.preventDefault();
       if (typed.series) check(typed.series);
       else if (searchSeries(list, q).length) (e.currentTarget as HTMLElement).blur();
-      else check(other(q));
+      else search(q);
     };
     input.addEventListener('keydown', enter);
     number.addEventListener('keydown', enter);
+    fillTyped = fill;
     fill();
     pane.replaceChildren(
       h(
@@ -1243,7 +1440,7 @@ export function shopScreen(root: HTMLElement, hooks: ShopHooks): () => void {
           'div',
           { class: 'type-row' },
           h('label', { class: 'field' }, h('span', {}, 'Series'), input),
-          h('div', { class: 'field type-number' }, h('label', { for: 'type-number' }, h('span', {}, 'Number')), number, letters),
+          h('div', { class: 'field type-number' }, h('label', { for: 'type-number' }, h('span', {}, 'Number ', optional)), number, letters),
         ),
         missing,
         results,

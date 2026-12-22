@@ -28,6 +28,16 @@ export interface Candidate {
   coverDate: string | null;
   image: string | null;
 }
+/** One series a name search found. */
+export interface FoundSeries {
+  source: Source;
+  id: number;
+  series: string;
+  startYear: number | null;
+  endYear: number | null;
+  publisher: string | null;
+  issues: number | null;
+}
 export interface SavedIssue {
   id: number;
   series_id: number;
@@ -66,6 +76,17 @@ export type LookupRequest =
   | { q: string }
   | { upc: string }
   | { pick: { source: Source; id: number; upc?: string } };
+
+/** What a search for series, or for the issues of one, answers. */
+export type SeriesResponse =
+  | { status: 'series'; source: Source; series: FoundSeries[]; total: number; credit: Credit }
+  | { status: 'issues'; source: Source; issues: Candidate[]; total: number; next: number | null; credit: Credit }
+  | Extract<LookupResponse, { message: string }>;
+export type SeriesRequest =
+  /** A series name without a number: answers with the series that match. */
+  | { find: string }
+  /** The issues of one of those, a page at a time. */
+  | { browse: { source: Source; id: number; page?: number } };
 
 /** HTTP answers that mean "busy, try again shortly" rather than "this is broken". */
 const BUSY = new Set([429, 502, 503, 504, 546]);
@@ -109,6 +130,9 @@ export async function runLookup(body: LookupRequest, renewed = false): Promise<L
     return { status: 'error', transient: true, message: 'Could not reach the lookup. Check your connection.' };
   }
 }
+
+/** The same lookup, asked for series or a series' issues. */
+export const runSeriesLookup = (body: SeriesRequest) => runLookup(body as unknown as LookupRequest) as unknown as Promise<SeriesResponse>;
 
 const runLabel = (start: number | null, volume: number | null) =>
   start ? `(${start})` : volume ? `(Vol. ${volume})` : '';
