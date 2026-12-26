@@ -64,9 +64,14 @@ import {
 /** 'start' is the page Shop opens on. 'scan' is the only one that uses the camera. */
 type Tab = 'start' | 'scan' | 'type' | 'list' | 'trip';
 
-export const SHOP = '#/shop';
-/** The addresses of Shop mode's pages: #/shop, #/shop/list and so on. */
+export const SHOP = '#/check';
+/** The addresses of Check comics' pages: #/check, #/check/list and so on. */
 export const isShop = (hash: string) => hash === SHOP || hash.startsWith(`${SHOP}/`);
+/** These pages used to be at #/shop. Bookmarks and home-screen shortcuts to them go to the new address. */
+export function forwardOldAddress() {
+  const old = /^#\/shop(\/.*)?$/.exec(location.hash);
+  if (old) history.replaceState(history.state, '', `${SHOP}${old[1] ?? ''}`);
+}
 const tabOf = (hash: string): Tab => (['scan', 'type', 'list', 'trip'] as const).find((t) => hash === `${SHOP}/${t}`) ?? 'start';
 
 /** A lookup that takes longer than this counts as no signal: shop Wi-Fi often connects and then hangs. */
